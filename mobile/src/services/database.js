@@ -3,6 +3,10 @@ import * as SQLite from 'expo-sqlite';
 const SCHEMA_VERSION = 1;
 
 let db = null;
+// In-flight closeDatabase() call, if any.
+let closing = null;
+
+const databaseName = (userId) => `bandchat_${userId}.db`;
 
 /**
  * Open or create a per-user SQLite database.
@@ -10,18 +14,51 @@ let db = null;
  */
 export async function openDatabase(userId) {
   if (db) return db;
-  db = await SQLite.openDatabaseAsync(`bandchat_${userId}.db`);
+  db = await SQLite.openDatabaseAsync(databaseName(userId));
   await runMigrations(db);
   return db;
 }
 
 /**
- * Close the database (on logout).
+ * Close the database (on logout). Safe to call repeatedly or concurrently —
+ * the handle is detached before the async close, so a second caller sees
+ * nothing to close instead of closing an already-closed database.
  */
 export async function closeDatabase() {
-  if (db) {
-    await db.closeAsync();
-    db = null;
+  const current = db;
+  if (!current) {
+    // Nothing open — but another caller's close may still be in flight;
+    // wait for it so "closed" is true when this resolves.
+    if (closing) await closing;
+    return;
+  }
+  db = null;
+  const mine = (async () => {
+    try {
+      await current.closeAsync();
+    } catch (err) {
+      console.warn('Failed to close database:', err?.message);
+    }
+  })();
+  closing = mine;
+  await mine;
+  if (closing === mine) closing = null;
+}
+
+/**
+ * Close and permanently delete a user's local database — cached messages,
+ * channels, songs, gigs, members and the pending sync queue. Used when the
+ * account leaves this device (logout, session expiry, account deletion).
+ * Best-effort: never throws. expo-sqlite refuses to delete a database that is
+ * still open, so if the same user has already signed back in this is a no-op.
+ */
+export async function deleteDatabase(userId) {
+  if (!userId) return;
+  await closeDatabase();
+  try {
+    await SQLite.deleteDatabaseAsync(databaseName(userId));
+  } catch {
+    // Not created yet, already deleted, or reopened — nothing to do.
   }
 }
 

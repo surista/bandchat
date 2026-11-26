@@ -219,6 +219,17 @@ function SortableItem({ item, index, totalItems, onRemove, onMove, getSongDispla
               <div
                 className="text-blue-400 truncate cursor-pointer hover:underline"
                 onClick={(e) => { e.stopPropagation(); onSongClick?.(item); }}
+                role="button"
+                tabIndex={0}
+                aria-label={`View ${getSongDisplayName(item.song)}`}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    // Keep the key press away from the sortable row's drag sensor
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onSongClick?.(item);
+                  }
+                }}
               >
                 {getSongDisplayName(item.song)}
               </div>
@@ -463,6 +474,17 @@ function SetColumnItem({
               <div
                 className="text-blue-400 truncate text-sm cursor-pointer hover:underline"
                 onClick={(e) => { e.stopPropagation(); onSongClick?.(item); }}
+                role="button"
+                tabIndex={0}
+                aria-label={`View ${getSongDisplayName(item.song)}`}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    // Keep the key press away from the sortable row's drag sensor
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onSongClick?.(item);
+                  }
+                }}
               >
                 {getSongDisplayName(item.song)}
               </div>
@@ -955,8 +977,14 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
                 onClick={() => setEditingName(true)}
                 title="Click to rename"
               >
-                {setlist.name}
-                <span className="text-[var(--color-text-muted)] opacity-0 group-hover:opacity-100 text-sm">✏️</span>
+                <span className="truncate">{setlist.name}</span>
+                {/* Real button: the heading's click-to-rename had no keyboard
+                    equivalent. Click bubbles to the h2's handler. */}
+                <button
+                  type="button"
+                  aria-label={`Rename setlist ${setlist.name}`}
+                  className="reveal-on-hover text-[var(--color-text-muted)] text-sm flex-shrink-0"
+                >✏️</button>
               </h2>
             )}
             {setlist.description && (

@@ -65,7 +65,7 @@ function ChannelItem({ channel, isDM, dmMembers, onPress, onLongPress, unreadCou
       )}
       {hasUnread && (
         <View style={[styles.badge, { backgroundColor: colors.primary }]}>
-          <Text style={styles.badgeText} maxFontSizeMultiplier={1.3}>
+          <Text style={[styles.badgeText, { color: colors.primaryText }]} maxFontSizeMultiplier={1.3}>
             {unreadCount > 99 ? '99+' : unreadCount}
           </Text>
         </View>

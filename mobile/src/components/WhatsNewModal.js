@@ -41,7 +41,7 @@ const KIND_COLOR = {
 };
 
 export default function WhatsNewModal({ mode = 'auto', visible: visibleProp, onClose: onCloseProp }) {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, isLocked } = useAuth();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [autoVisible, setAutoVisible] = useState(false);
@@ -49,7 +49,9 @@ export default function WhatsNewModal({ mode = 'auto', visible: visibleProp, onC
 
   useEffect(() => {
     if (mode !== 'auto') return;
-    if (loading || !isAuthenticated) return;
+    // Wait for the biometric lock too — a Modal opened while locked would be
+    // presented on top of the lock screen on Android.
+    if (loading || !isAuthenticated || isLocked) return;
     let cancelled = false;
     (async () => {
       const lastSeen = await getUiString(STORAGE_KEY);
@@ -76,7 +78,7 @@ export default function WhatsNewModal({ mode = 'auto', visible: visibleProp, onC
       }
     })();
     return () => { cancelled = true; };
-  }, [mode, isAuthenticated, loading]);
+  }, [mode, isAuthenticated, loading, isLocked]);
 
   const visible = mode === 'auto' ? autoVisible : !!visibleProp;
   const notes = mode === 'auto' ? autoNotes : RELEASE_NOTES;
@@ -110,13 +112,16 @@ export default function WhatsNewModal({ mode = 'auto', visible: visibleProp, onC
       <Pressable
         style={styles.overlay}
         onPress={handleClose}
-        accessibilityRole="button"
-        accessibilityLabel="Dismiss release notes"
+        // Not accessible itself: an accessible parent collapses its subtree
+        // into one VoiceOver element, hiding the notes.
+        accessible={false}
       >
         <Pressable
           // Inner Pressable swallows backdrop taps so users can scroll/tap
           // inside the sheet without dismissing it.
           onPress={() => {}}
+          accessible={false}
+          onAccessibilityEscape={handleClose}
           style={[
             styles.sheet,
             {

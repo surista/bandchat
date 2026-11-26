@@ -449,9 +449,9 @@ export default function VenueDetailScreen({ navigation, route }) {
               <Text style={[styles.formButtonText, { color: colors.textPrimary }]}>Cancel</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.formButton, { backgroundColor: colors.primary }, (saving || !name.trim()) && { opacity: 0.5 }]}
+              style={[styles.formButton, { backgroundColor: colors.primary }, (saving || imageUploading || !name.trim()) && { opacity: 0.5 }]}
               onPress={handleSave}
-              disabled={saving || !name.trim()}
+              disabled={saving || imageUploading || !name.trim()}
               accessibilityRole="button"
               accessibilityLabel={isNew ? 'Create venue' : 'Save venue'}
             >
@@ -633,7 +633,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     paddingVertical: 13,
-    minHeight: 44,
+    minHeight: MIN_TOUCH_TARGET,
   },
   infoText: { fontSize: 15, flex: 1 },
   infoTextLink: { fontSize: 15, flex: 1 },

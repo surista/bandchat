@@ -1,6 +1,7 @@
 import { PutObjectCommand, GetObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getClient, R2_BUCKET_NAME } from '../lib/storage.js';
 import { promisify } from 'util';
+import { randomBytes } from 'crypto';
 import { gzip, gunzip } from 'zlib';
 import { Resend } from 'resend';
 import prisma from '../lib/prisma.js';
@@ -33,7 +34,12 @@ export async function createBackup() {
 
   try {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const key = `${BACKUP_PREFIX}backup-${timestamp}.json.gz`;
+  // Backups share a bucket with public user uploads, so the object name is
+  // the only thing standing between this file (every message, DM and email
+  // address) and anyone who can guess it. A bare timestamp is guessable --
+  // the scheduled backup runs a fixed delay after boot. The random suffix is
+  // not: 128 bits. (A separate private bucket is still the better home.)
+  const key = `${BACKUP_PREFIX}backup-${timestamp}-${randomBytes(16).toString('hex')}.json.gz`;
 
   // Query all data sequentially to avoid memory spikes
   // Note: passwordHash is intentionally excluded — local-auth users must use password reset after restore.
@@ -1506,7 +1512,7 @@ export async function createBackupWithVerification() {
  */
 export async function createWorkspaceBackup(workspaceId) {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const key = `${WORKSPACE_BACKUP_PREFIX}${workspaceId}/backup-${timestamp}.json.gz`;
+  const key = `${WORKSPACE_BACKUP_PREFIX}${workspaceId}/backup-${timestamp}-${randomBytes(16).toString('hex')}.json.gz`;
 
   // Verify workspace exists
   const workspace = await prisma.workspace.findUnique({ where: { id: workspaceId } });

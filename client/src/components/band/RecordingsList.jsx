@@ -281,6 +281,7 @@ export default function RecordingsList({ workspaceId }) {
                     <button
                       onClick={startRecording}
                       className="w-20 h-20 bg-red-600 hover:bg-red-700 rounded-full flex items-center justify-center transition"
+                      aria-label="Start recording"
                     >
                       <span className="w-8 h-8 bg-white rounded-full" />
                     </button>
@@ -288,6 +289,7 @@ export default function RecordingsList({ workspaceId }) {
                     <button
                       onClick={stopRecording}
                       className="w-20 h-20 bg-red-600 hover:bg-red-700 rounded-full flex items-center justify-center transition"
+                      aria-label="Stop recording"
                     >
                       <span className="w-8 h-8 bg-white rounded" />
                     </button>

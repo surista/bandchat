@@ -25,6 +25,7 @@ import PressableRow from '../../components/PressableRow';
 import { SkeletonList } from '../../components/SkeletonLoader';
 import api from '../../services/api';
 import { useLayout } from '../../hooks/useLayout';
+import useModalDiscardGuard from '../../hooks/useModalDiscardGuard';
 
 const PRIORITY_COLORS = {
   low: '#6b7280',
@@ -67,6 +68,20 @@ export default function AnnouncementsScreen({ navigation, route }) {
   const [priority, setPriority] = useState('normal');
   const [isPinned, setIsPinned] = useState(true);
   const [saving, setSaving] = useState(false);
+  const requestCloseForm = useModalDiscardGuard(showModal, [title, content, priority, isPinned], () => setShowModal(false));
+
+  // Posting, editing and deleting announcements are admin-only on the server.
+  // Don't offer them to members, who would only find out via a 403 after
+  // writing the whole thing.
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    api.getWorkspace(workspaceId).then(ws => {
+      const membership = ws.members?.find(m => m.userId === user?.id);
+      if (!cancelled) setIsAdmin(membership?.role === 'ADMIN');
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [workspaceId, user?.id]);
 
   // Action sheet
   const [selectedAnnouncement, setSelectedAnnouncement] = useState(null);
@@ -78,7 +93,7 @@ export default function AnnouncementsScreen({ navigation, route }) {
 
   useLayoutEffect(() => {
     navigation.setOptions({
-      headerRight: () => (
+      headerRight: () => !isAdmin ? null : (
         <TouchableOpacity
           onPress={() => openCreateModal()}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
@@ -89,7 +104,7 @@ export default function AnnouncementsScreen({ navigation, route }) {
         </TouchableOpacity>
       ),
     });
-  }, [navigation, colors.primary]);
+  }, [navigation, colors.primary, isAdmin]);
 
   const loadAnnouncements = useCallback(async () => {
     setError(null);
@@ -229,10 +244,10 @@ export default function AnnouncementsScreen({ navigation, route }) {
     return (
       <PressableRow
         style={[styles.annCard, { backgroundColor: colors.bgSecondary }]}
-        onLongPress={() => { setSelectedAnnouncement(item); setShowActions(true); }}
+        onLongPress={isAdmin ? () => { setSelectedAnnouncement(item); setShowActions(true); } : undefined}
         delayLongPress={400}
-        accessibilityRole="button"
-        accessibilityLabel={`Announcement: ${item.title}. Long press for options`}
+        accessibilityRole={isAdmin ? 'button' : undefined}
+        accessibilityLabel={`${item.priority === 'urgent' ? 'Urgent announcement' : item.priority === 'high' ? 'High priority announcement' : 'Announcement'}: ${item.title}${isAdmin ? '. Long press for options' : ''}`}
       >
         {/* Priority stripe */}
         <View style={[styles.priorityStripe, { backgroundColor: prioColor }]} />
@@ -270,7 +285,7 @@ export default function AnnouncementsScreen({ navigation, route }) {
         </View>
       </PressableRow>
     );
-  }, [colors, handleAcknowledge]);
+  }, [colors, handleAcknowledge, isAdmin]);
 
   const renderSectionHeader = useCallback(({ section }) => (
     <View style={[styles.sectionHeader, section.isUrgent && styles.urgentSection]}>
@@ -301,6 +316,7 @@ export default function AnnouncementsScreen({ navigation, route }) {
     );
   }
 
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer]} edges={['bottom']}>
       <SectionList
@@ -324,17 +340,19 @@ export default function AnnouncementsScreen({ navigation, route }) {
             <Ionicons name="megaphone-outline" size={48} color={colors.textSecondary} style={{ marginBottom: 12 }} />
             <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No announcements yet</Text>
             <Text style={[styles.emptyHint, { color: colors.textSecondary }]}>
-              Share important updates with your band. Tap + to post an announcement.
+              {isAdmin
+                ? 'Share important updates with your band. Tap + to post an announcement.'
+                : 'Important updates from your band admins will appear here.'}
             </Text>
           </View>
         }
       />
 
       {/* Create/Edit Modal */}
-      <Modal visible={showModal} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowModal(false)}>
+      <Modal visible={showModal} transparent animationType="fade" statusBarTranslucent onRequestClose={requestCloseForm}>
         <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
           <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]} accessibilityViewIsModal>
-            <ScrollView showsVerticalScrollIndicator={false} keyboardDismissMode="on-drag">
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
               <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
                 {editingAnnouncement ? 'Edit Announcement' : 'New Announcement'}
               </Text>

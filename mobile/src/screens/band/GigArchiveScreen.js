@@ -428,7 +428,7 @@ export default function GigArchiveScreen({ navigation, route }) {
               <Text
                 style={[
                   styles.filterText,
-                  { color: active ? '#ffffff' : colors.textSecondary },
+                  { color: active ? colors.primaryText : colors.textSecondary },
                 ]}
                 maxFontSizeMultiplier={1.4}
               >

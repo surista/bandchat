@@ -2,9 +2,11 @@
 // Version is injected at build time, fallback for dev
 const APP_VERSION = '__APP_VERSION__';
 const CACHE_NAME = `bandchat-${APP_VERSION}`;
-const API_CACHE_NAME = 'bandchat-api-cache';
+// Bump the suffix when the API caching strategy changes — the activate handler
+// deletes every other bandchat-* cache, including older API caches.
+const API_CACHE_NAME = 'bandchat-api-cache-v2';
 
-// API endpoints to cache for offline support (stale-while-revalidate)
+// API endpoints to cache for offline support (network-first, cache fallback)
 // NOTE: messages are NOT cached here — they must always be fresh
 const CACHEABLE_API_PATTERNS = [
   /\/api\/songs\/workspace\/[^/]+$/,
@@ -64,14 +66,16 @@ self.addEventListener('fetch', (event) => {
   // Skip non-GET requests
   if (event.request.method !== 'GET') return;
 
-  // Handle cacheable API requests (stale-while-revalidate)
+  // Handle cacheable API requests: network-first, cache only as an offline
+  // fallback. This used to be cache-first ("cached || fetchPromise"), which
+  // served stale unread counts / song lists on every reload.
   if (url.pathname.startsWith('/api') && CACHEABLE_API_PATTERNS.some(p => p.test(url.pathname))) {
     event.respondWith(
       caches.open(API_CACHE_NAME).then(cache =>
-        cache.match(event.request).then(cached => {
-          const fetchPromise = fetch(event.request)
-            .then(async response => {
-              if (response.ok) {
+        fetch(event.request)
+          .then(async response => {
+            if (response.ok) {
+              try {
                 await cache.put(event.request, response.clone());
                 // Evict oldest entries if cache exceeds limit
                 const entries = await cache.keys();
@@ -79,21 +83,21 @@ self.addEventListener('fetch', (event) => {
                   const entriesToRemove = entries.slice(0, entries.length - 50);
                   await Promise.all(entriesToRemove.map(entry => cache.delete(entry)));
                 }
+              } catch {
+                // Cache write failed (quota etc.) — the network response is still good.
               }
-              return response;
-            })
-            .catch(() => {
-              // Offline: return cached response
-              if (cached) return cached;
-              return new Response(JSON.stringify({ error: 'Offline' }), {
-                status: 503,
-                headers: { 'Content-Type': 'application/json' }
-              });
+            }
+            return response;
+          })
+          .catch(async () => {
+            // Network failed (offline): fall back to the last cached response
+            const cached = await cache.match(event.request);
+            if (cached) return cached;
+            return new Response(JSON.stringify({ error: 'Offline' }), {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' }
             });
-
-          // Return cached immediately if available, but revalidate in background
-          return cached || fetchPromise;
-        })
+          })
       )
     );
     return;
@@ -162,9 +166,11 @@ self.addEventListener('message', (event) => {
     }
   }
   if (event.data && event.data.type === 'LOGOUT') {
-    caches.delete(API_CACHE_NAME).then(() => {
-      console.log('API cache cleared on logout');
-    });
+    event.waitUntil(
+      caches.delete(API_CACHE_NAME).then(() => {
+        console.log('API cache cleared on logout');
+      })
+    );
   }
 });
 

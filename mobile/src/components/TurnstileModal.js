@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Modal, View, Text, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
+import { Modal, View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import { WebView } from 'react-native-webview';
 import Constants from 'expo-constants';
 import { useTheme } from '../context/ThemeContext';
 import { APP_BASE_URL } from '../utils/constants';
 import { MIN_TOUCH_TARGET } from '../utils/touchTarget';
+import PressableRow from './PressableRow';
 
 const SITE_KEY = Constants.expoConfig?.extra?.turnstileSiteKey || '';
 
@@ -129,23 +130,23 @@ export default function TurnstileModal({ visible, onVerify, onClose }) {
             />
           )}
           <View style={[styles.actions, { borderTopColor: colors.border }]}>
-            <Pressable
+            <PressableRow
               onPress={onClose}
               style={styles.actionButton}
               accessibilityRole="button"
               accessibilityLabel="Cancel verification"
             >
               <Text style={[styles.actionText, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>Cancel</Text>
-            </Pressable>
+            </PressableRow>
             {failed && (
-              <Pressable
+              <PressableRow
                 onPress={retry}
                 style={styles.actionButton}
                 accessibilityRole="button"
                 accessibilityLabel="Retry verification"
               >
                 <Text style={[styles.actionText, { color: colors.primary }]} maxFontSizeMultiplier={1.5}>Try Again</Text>
-              </Pressable>
+              </PressableRow>
             )}
           </View>
         </View>

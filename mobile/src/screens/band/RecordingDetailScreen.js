@@ -24,7 +24,8 @@ import PressableRow from '../../components/PressableRow';
 import api from '../../services/api';
 import { useLayout } from '../../hooks/useLayout';
 import { useDiscardChangesGuard } from '../../hooks/useDiscardChangesGuard';
-import { broadcastAudioPlay, subscribeAudioPause } from '../../utils/audioPlaybackCoordinator';
+import { broadcastAudioPlay, subscribeAudioPause, prepareAudioPlayback } from '../../utils/audioPlaybackCoordinator';
+import { MIN_TOUCH_TARGET } from '../../utils/touchTarget';
 
 // Wraps expo-video's VideoView so the useVideoPlayer hook is called only when
 // a video URL is actually present (parent renders this conditionally).
@@ -67,11 +68,15 @@ function AudioPlayer({ url, colors }) {
   // Stable identity for the app-wide "only one audio player at a time"
   // broadcast (see MessageBubble.js's AudioAttachment).
   const playerIdRef = useRef({});
+  const aliveRef = useRef(true);
+  const supersededRef = useRef(false);
+  useEffect(() => () => { aliveRef.current = false; }, []);
   useEffect(() => { soundRef.current = sound; }, [sound]);
 
   useEffect(() => {
     const listener = (startedBy) => {
       if (startedBy === playerIdRef.current) return;
+      supersededRef.current = true;
       if (soundRef.current) {
         soundRef.current.pauseAsync().catch(() => {});
       }
@@ -93,8 +98,10 @@ function AudioPlayer({ url, colors }) {
       return;
     }
     broadcastAudioPlay(playerIdRef.current);
+    supersededRef.current = false;
     setLoading(true);
     try {
+      await prepareAudioPlayback();
       const { sound: newSound } = await Audio.Sound.createAsync(
         { uri: url },
         { shouldPlay: true },
@@ -110,6 +117,12 @@ function AudioPlayer({ url, colors }) {
           }
         }
       );
+      // Left the screen, or another player started, while this was still
+      // loading: it would otherwise autoplay with nothing able to stop it.
+      if (!aliveRef.current || supersededRef.current) {
+        newSound.unloadAsync().catch(() => {});
+        return;
+      }
       setSound(newSound);
       setPlaying(true);
     } catch (err) {
@@ -363,14 +376,15 @@ export default function RecordingDetailScreen({ navigation, route }) {
         onPress: async () => {
           try {
             await api.deleteRecording(recordingId);
-            navigation.goBack();
+            // Delete sits in the edit form: skip the unsaved-changes prompt.
+            leaveWithoutPrompt(() => navigation.goBack());
           } catch (err) {
             Alert.alert('Error', 'Failed to delete recording');
           }
         },
       },
     ]);
-  }, [recording, recordingId, navigation]);
+  }, [recording, recordingId, navigation, leaveWithoutPrompt]);
 
   if (loading) {
     return (
@@ -483,8 +497,8 @@ export default function RecordingDetailScreen({ navigation, route }) {
 
         {/* Song Picker Modal */}
         <Modal visible={showSongPicker} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowSongPicker(false)}>
-          <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowSongPicker(false)} accessibilityRole="button" accessibilityLabel="Close song picker">
-            <View style={[styles.pickerContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal>
+          <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowSongPicker(false)} accessible={false} accessibilityRole="button" accessibilityLabel="Close song picker">
+            <View style={[styles.pickerContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => setShowSongPicker(false)}>
               <Text style={[styles.pickerTitle, { color: colors.textPrimary }]} accessibilityRole="header">Select Song</Text>
               <PressableRow
                 style={[styles.pickerOption, !songId && { backgroundColor: colors.bgTertiary }]}
@@ -595,7 +609,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     gap: 12,
   },
-  playButton: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
+  playButton: { width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, justifyContent: 'center', alignItems: 'center' },
   playIcon: { fontSize: 24 },
   progressContainer: { flex: 1 },
   progressBar: { height: 4, borderRadius: 2, overflow: 'hidden' },

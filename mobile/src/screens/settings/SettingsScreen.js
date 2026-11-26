@@ -13,8 +13,6 @@ import {
   Platform,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
-// ActionSheetIOS is iOS-only; import conditionally to avoid Android crash
-const ActionSheetIOS = Platform.OS === 'ios' ? require('react-native').ActionSheetIOS : null;
 import { File, Paths } from 'expo-file-system/next';
 import * as Sharing from 'expo-sharing';
 import { Image } from 'expo-image';
@@ -23,7 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import * as ImagePicker from 'expo-image-picker';
 import { prepareImageForUpload } from '../../utils/prepareImageUpload';
-import { successNotification, errorNotification, selectionFeedback } from '../../utils/haptics';
+import { successNotification, errorNotification, warningNotification, selectionFeedback } from '../../utils/haptics';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
@@ -91,6 +89,8 @@ export default function SettingsScreen({ navigation, route }) {
   const [uploadingWsAvatar, setUploadingWsAvatar] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
   const [showDensitySheet, setShowDensitySheet] = useState(false);
+  const [showCalendarPrivacySheet, setShowCalendarPrivacySheet] = useState(false);
+  const [showWsAvatarSheet, setShowWsAvatarSheet] = useState(false);
 
   // Workspace defaults state
   const [showDefaultsModal, setShowDefaultsModal] = useState(false);
@@ -139,7 +139,8 @@ export default function SettingsScreen({ navigation, route }) {
   }, [logout]);
 
   const handleLeaveWorkspace = useCallback(() => {
-    errorNotification();
+    // Warning, not error: nothing has failed, a confirmation is opening.
+    warningNotification();
     Alert.alert(
       'Leave Workspace',
       `Are you sure you want to leave "${workspaceName}"? You will lose access to all channels and messages.`,
@@ -162,8 +163,8 @@ export default function SettingsScreen({ navigation, route }) {
   }, [workspaceId, workspaceName, navigation]);
 
   const handleDeleteWorkspace = useCallback(async () => {
-    errorNotification();
     if (deleteConfirmText.trim() !== workspaceName) {
+      errorNotification();
       Alert.alert('Error', 'Workspace name does not match');
       return;
     }
@@ -294,7 +295,7 @@ export default function SettingsScreen({ navigation, route }) {
             <Image source={{ uri: user.avatarUrl }} style={styles.avatarImg} accessibilityLabel={`${user?.displayName || 'User'} avatar`} />
           ) : (
             <View style={[styles.avatarImg, { backgroundColor: colors.primary }]}>
-              <Text style={styles.avatarText} maxFontSizeMultiplier={1.2}>{getInitial(user?.displayName)}</Text>
+              <Text style={[styles.avatarText, { color: colors.primaryText }]} maxFontSizeMultiplier={1.2}>{getInitial(user?.displayName)}</Text>
             </View>
           )}
           <View style={styles.userInfo}>
@@ -374,17 +375,10 @@ export default function SettingsScreen({ navigation, route }) {
           <SettingsRow
             icon="calendar-outline"
             label="Calendar Privacy"
-            onPress={() => {
-              Alert.alert(
-                'Calendar Privacy',
-                'When you have a scheduling conflict with another band, control what they see.',
-                [
-                  { text: 'Busy only', onPress: () => api.setCalendarVisibility('BUSY_ONLY').catch(() => {}) },
-                  { text: 'Show band name', onPress: () => api.setCalendarVisibility('DETAILED').catch(() => {}) },
-                  { text: 'Cancel', style: 'cancel' },
-                ]
-              );
-            }}
+            // ActionSheet, not a three-button Alert: Android lays those out
+            // as neutral / negative / positive, which put Cancel in the
+            // affirmative slot.
+            onPress={() => setShowCalendarPrivacySheet(true)}
             colors={colors}
           />
         </View>
@@ -399,26 +393,10 @@ export default function SettingsScreen({ navigation, route }) {
                 onPress={() => {
                   selectionFeedback();
                   if (wsAvatarUrl) {
-                    if (Platform.OS === 'ios') {
-                      ActionSheetIOS.showActionSheetWithOptions(
-                        {
-                          options: ['Change Photo', 'Remove Photo', 'Cancel'],
-                          destructiveButtonIndex: 1,
-                          cancelButtonIndex: 2,
-                          title: 'Workspace Avatar',
-                        },
-                        (index) => {
-                          if (index === 0) handlePickWsAvatar();
-                          else if (index === 1) handleRemoveWsAvatar();
-                        }
-                      );
-                    } else {
-                      Alert.alert('Workspace Avatar', undefined, [
-                        { text: 'Change Photo', onPress: handlePickWsAvatar },
-                        { text: 'Remove Photo', style: 'destructive', onPress: handleRemoveWsAvatar },
-                        { text: 'Cancel', style: 'cancel' },
-                      ]);
-                    }
+                    // <ActionSheet> below: native UIAlertController on iOS
+                    // (as before), themed sheet on Android instead of a
+                    // three-button Alert with Cancel in the affirmative slot.
+                    setShowWsAvatarSheet(true);
                   } else {
                     handlePickWsAvatar();
                   }
@@ -707,7 +685,7 @@ export default function SettingsScreen({ navigation, route }) {
 
             {/* Currency */}
             <Text style={[styles.modalLabel, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>Currency</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollContent}>
               {CURRENCIES.map(cur => (
                 <TouchableOpacity
                   key={cur}
@@ -719,14 +697,14 @@ export default function SettingsScreen({ navigation, route }) {
                   accessibilityState={{ selected: wsCurrency === cur }}
                   accessibilityLabel={`${cur} currency`}
                 >
-                  <Text style={[styles.chipText, { color: wsCurrency === cur ? '#ffffff' : colors.textPrimary }]} maxFontSizeMultiplier={1.2}>{cur}</Text>
+                  <Text style={[styles.chipText, { color: wsCurrency === cur ? colors.primaryText : colors.textPrimary }]} maxFontSizeMultiplier={1.2}>{cur}</Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
 
             {/* Event Type */}
             <Text style={[styles.modalLabel, { color: colors.textSecondary, marginTop: 16 }]} maxFontSizeMultiplier={1.5}>Default Event Type</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollContent}>
               {EVENT_TYPES.map(et => (
                 <TouchableOpacity
                   key={et.value}
@@ -738,7 +716,7 @@ export default function SettingsScreen({ navigation, route }) {
                   accessibilityState={{ selected: wsEventType === et.value }}
                   accessibilityLabel={`${et.label} event type`}
                 >
-                  <Text style={[styles.chipText, { color: wsEventType === et.value ? '#ffffff' : colors.textPrimary }]} maxFontSizeMultiplier={1.2}>{et.label}</Text>
+                  <Text style={[styles.chipText, { color: wsEventType === et.value ? colors.primaryText : colors.textPrimary }]} maxFontSizeMultiplier={1.2}>{et.label}</Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -782,7 +760,7 @@ export default function SettingsScreen({ navigation, route }) {
 
             {/* Transition padding between songs */}
             <Text style={[styles.modalLabel, { color: colors.textSecondary, marginTop: 16 }]} maxFontSizeMultiplier={1.5}>Transition Between Songs</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollContent}>
               {[0, 10, 15, 20, 30, 45, 60].map(secs => (
                 <TouchableOpacity
                   key={secs}
@@ -794,7 +772,7 @@ export default function SettingsScreen({ navigation, route }) {
                   accessibilityState={{ selected: wsTransitionPadding === secs }}
                   accessibilityLabel={secs === 0 ? 'No padding' : `${secs} seconds between songs`}
                 >
-                  <Text style={[styles.chipText, { color: wsTransitionPadding === secs ? '#ffffff' : colors.textPrimary }]} maxFontSizeMultiplier={1.2}>
+                  <Text style={[styles.chipText, { color: wsTransitionPadding === secs ? colors.primaryText : colors.textPrimary }]} maxFontSizeMultiplier={1.2}>
                     {secs === 0 ? 'None' : `${secs}s`}
                   </Text>
                 </TouchableOpacity>
@@ -842,6 +820,25 @@ export default function SettingsScreen({ navigation, route }) {
           { label: 'Compact', onPress: () => setMessageDensity('compact') },
         ]}
         onClose={() => setShowDensitySheet(false)}
+      />
+      <ActionSheet
+        visible={showCalendarPrivacySheet}
+        title="Calendar Privacy"
+        message="When you have a scheduling conflict with another band, control what they see."
+        actions={[
+          { label: 'Busy only', onPress: () => api.setCalendarVisibility('BUSY_ONLY').catch(() => {}) },
+          { label: 'Show band name', onPress: () => api.setCalendarVisibility('DETAILED').catch(() => {}) },
+        ]}
+        onClose={() => setShowCalendarPrivacySheet(false)}
+      />
+      <ActionSheet
+        visible={showWsAvatarSheet}
+        title="Workspace Avatar"
+        actions={[
+          { label: 'Change Photo', onPress: handlePickWsAvatar },
+          { label: 'Remove Photo', destructive: true, onPress: handleRemoveWsAvatar },
+        ]}
+        onClose={() => setShowWsAvatarSheet(false)}
       />
       <WhatsNewModal
         mode="manual"
@@ -952,7 +949,12 @@ const styles = StyleSheet.create({
   modalButtonTextWhite: { fontSize: 15, fontWeight: '600', color: '#ffffff' },
   modalLabel: { fontSize: 14, fontWeight: '500', marginBottom: 8 },
   // Chip styles for currency/event type
-  chipScroll: { marginBottom: 8 },
+  // The chips are 36pt tall with a 6pt hitSlop above and below. hitSlop never
+  // reaches past the parent's bounds, so the scroller is padded by that 6pt
+  // (and its margins pulled in to match — the chips don't move); without the
+  // padding the slop was clipped and the target stayed 36pt.
+  chipScroll: { marginTop: -6, marginBottom: 2 },
+  chipScrollContent: { paddingVertical: 6 },
   chip: {
     paddingHorizontal: 14,
     paddingVertical: 8,

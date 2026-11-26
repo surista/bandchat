@@ -22,6 +22,7 @@ import api from '../../services/api';
 import EmbedCard from './EmbedCard';
 import { storage } from '../../services/storage';
 import userPreferences from '../../services/userPreferences';
+import { onActivateKey } from '../../utils/a11y';
 import '../../../styles/markdown.css';
 
 // ─── Blocked preview domains (synced via userPreferences) ───
@@ -165,7 +166,7 @@ function renderUrlPart(part, i, message, onOpenLightbox, onAddToLibrary, isOwn, 
   if (part.match(/\.(jpg|jpeg|png|gif|webp)$/i)) {
     return (
       <div key={i} className="my-2">
-        <img src={part} alt="Shared image" className="max-w-full md:max-w-md max-h-80 rounded cursor-pointer" loading="lazy" onClick={() => message && onOpenLightbox?.(message, part)} />
+        <img src={part} alt="Shared image" className="max-w-full md:max-w-md max-h-80 rounded cursor-pointer" loading="lazy" role="button" tabIndex={0} aria-label="Open shared image" onClick={() => message && onOpenLightbox?.(message, part)} onKeyDown={onActivateKey(() => message && onOpenLightbox?.(message, part))} />
       </div>
     );
   }
@@ -486,6 +487,10 @@ const MessageRow = memo(function MessageRow({
         <div
           className={`w-9 h-9 rounded bg-slack-green flex-shrink-0 flex items-center justify-center text-white font-medium ${message.author?.id && onAvatarClick ? 'cursor-pointer hover:opacity-80' : ''}`}
           onClick={() => message.author?.id && onAvatarClick?.(message.author.id)}
+          // The author name next to it is the keyboard/screen-reader entry
+          // point to the profile — keep the avatar out of the tab order so
+          // each message doesn't get two identical stops.
+          aria-hidden={message.author?.id && onAvatarClick ? 'true' : undefined}
         >
           {(() => {
             const avatarSrc = message.author?.avatarUrl || (message.author?.id && memberAvatarMap.get(message.author.id));
@@ -502,6 +507,12 @@ const MessageRow = memo(function MessageRow({
             <span
               className={`font-semibold text-[var(--color-text-primary)] ${message.author?.id && onAvatarClick ? 'cursor-pointer hover:underline' : ''}`}
               onClick={() => message.author?.id && onAvatarClick?.(message.author.id)}
+              {...(message.author?.id && onAvatarClick ? {
+                role: 'button',
+                tabIndex: 0,
+                'aria-label': `View ${message.author.displayName || 'member'}'s profile`,
+                onKeyDown: onActivateKey(() => onAvatarClick(message.author.id)),
+              } : {})}
             >
               {message.author?.displayName || message.removedUserName || 'Deleted User'}
             </span>
@@ -552,8 +563,8 @@ const MessageRow = memo(function MessageRow({
                   <button type="button" onClick={() => insertEditLinePrefix('- ')} className="p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors rounded hover:bg-[var(--color-bg-secondary)]" aria-label="Bullet list" title="Bullet list"><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /><circle cx="2" cy="6" r="1" fill="currentColor" /><circle cx="2" cy="12" r="1" fill="currentColor" /><circle cx="2" cy="18" r="1" fill="currentColor" /></svg></button>
                 </div>
                 <div className="flex gap-2 text-xs ml-auto">
-                  <button onClick={handleCancelEdit} className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">Cancel</button>
-                  <button onClick={handleSaveEdit} className="text-slack-blue hover:underline">Save</button>
+                  <button type="button" onClick={handleCancelEdit} className="min-h-[44px] min-w-[44px] px-2 md:min-h-0 md:min-w-0 md:px-0 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">Cancel</button>
+                  <button type="button" onClick={handleSaveEdit} className="min-h-[44px] min-w-[44px] px-2 md:min-h-0 md:min-w-0 md:px-0 text-slack-blue hover:underline">Save</button>
                 </div>
               </div>
             </div>
@@ -569,7 +580,7 @@ const MessageRow = memo(function MessageRow({
                 <div key={att.id}>
                   {att.type === 'IMAGE' && (
                     <div className="relative inline-block group/img">
-                      <img src={att.thumbnailUrl || att.url} alt={att.filename} className="max-w-full md:max-w-md max-h-80 rounded cursor-pointer" loading="lazy" onClick={() => openLightbox(message, att.url)} />
+                      <img src={att.thumbnailUrl || att.url} alt={att.filename} className="max-w-full md:max-w-md max-h-80 rounded cursor-pointer" loading="lazy" role="button" tabIndex={0} aria-label={`Open image ${att.filename}`} onClick={() => openLightbox(message, att.url)} onKeyDown={onActivateKey(() => openLightbox(message, att.url))} />
                       <div className="absolute bottom-2 right-2 opacity-100 sm:opacity-0 sm:group-hover/img:opacity-100 transition-opacity flex gap-1">
                         <button onClick={(e) => { e.stopPropagation(); handleDownload(att.url, att.filename); }} className="bg-gray-900/80 text-white px-3 py-2 sm:px-2 sm:py-1 rounded text-sm sm:text-xs hover:bg-gray-900 flex items-center gap-1 min-h-[36px] sm:min-h-0" title="Download" aria-label={`Download ${att.filename}`}>
                           <svg className="w-5 h-5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
@@ -651,6 +662,12 @@ const MessageRow = memo(function MessageRow({
                     <div
                       className={`w-6 h-6 rounded bg-slack-green flex-shrink-0 flex items-center justify-center text-white text-xs font-medium ${reply.author?.id ? 'cursor-pointer hover:opacity-80' : ''}`}
                       onClick={() => reply.author?.id && onAvatarClick?.(reply.author.id)}
+                      {...(reply.author?.id && onAvatarClick ? {
+                        role: 'button',
+                        tabIndex: 0,
+                        'aria-label': `View ${reply.author.displayName || 'member'}'s profile`,
+                        onKeyDown: onActivateKey(() => onAvatarClick(reply.author.id)),
+                      } : {})}
                     >
                       {reply.author?.avatarUrl ? (
                         <img src={reply.author.avatarUrl} alt={reply.author?.displayName || 'User'} className="w-full h-full rounded object-cover" />
@@ -686,11 +703,28 @@ const MessageRow = memo(function MessageRow({
           )}
         </div>
 
+        {/* Keyboard / screen-reader entry point to the message actions menu.
+            Present at every width: below `sm` the hover toolbar doesn't exist
+            and long-press was the ONLY way in. It stays visually hidden until
+            focused (sr-only on mobile so sighted touch users don't hit an
+            invisible target; long-press is unaffected), then shows as a 44px
+            button. */}
         <button
-          className="absolute right-2 top-2 text-gray-500 hover:text-gray-300 transition-opacity opacity-0 group-hover:opacity-0 focus:opacity-100 hidden sm:block text-sm p-1"
-          onClick={(e) => { e.stopPropagation(); setMsgContextMenu({ messageId: message.id, x: e.clientX, y: e.clientY }); }}
+          type="button"
+          className="sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-2 focus:z-10 focus:min-w-[44px] focus:min-h-[44px] focus:flex focus:items-center focus:justify-center focus:rounded focus:bg-[var(--color-bg-tertiary)] focus:text-[var(--color-text-primary)] sm:not-sr-only sm:absolute sm:right-2 sm:top-2 sm:p-1 sm:text-sm sm:text-gray-500 sm:hover:text-gray-300 sm:transition-opacity sm:opacity-0 sm:focus:opacity-100 sm:focus:min-w-0 sm:focus:min-h-0 sm:focus:bg-transparent"
+          onClick={(e) => {
+            e.stopPropagation();
+            // Keyboard/assistive activation reports (0,0) — anchor the menu to the button instead.
+            const rect = e.currentTarget.getBoundingClientRect();
+            const fromPointer = e.clientX !== 0 || e.clientY !== 0;
+            setMsgContextMenu({
+              messageId: message.id,
+              x: fromPointer ? e.clientX : rect.left,
+              y: fromPointer ? e.clientY : rect.bottom,
+            });
+          }}
           aria-label="Message actions"
-          tabIndex={0}
+          aria-haspopup="menu"
         >...</button>
 
         <div className={`absolute right-2 -top-3 z-10 transition-opacity hidden sm:block ${isReactionPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'}`}>
@@ -972,8 +1006,15 @@ function MessageList({
     const content = editContentRef.current;
     if (!id) return;
     if (content?.trim()) {
-      await onEditMessage(id, content);
+      // onEditMessage resolves `false` when the save failed (it has already
+      // shown the error). Stay in edit mode with the draft intact so the
+      // user can retry instead of silently losing what they typed.
+      const ok = await onEditMessage(id, content);
+      if (ok === false) return;
     }
+    // The user may have started editing a different message while this
+    // save was in flight — don't close that one.
+    if (editingIdRef.current !== id) return;
     setEditingId(null);
     editingIdRef.current = null;
     setEditContent('');
@@ -1034,9 +1075,12 @@ function MessageList({
   const handleCopyText = useCallback((messageId) => {
     const message = messages.find(m => m.id === messageId);
     if (message?.content) {
-      navigator.clipboard.writeText(message.content).catch(() => {});
+      Promise.resolve()
+        .then(() => navigator.clipboard.writeText(message.content))
+        .then(() => toast.success('Text copied'))
+        .catch(() => toast.error('Failed to copy text'));
     }
-  }, [messages]);
+  }, [messages, toast]);
 
 
   const firstUnreadIndex = useMemo(() => {
@@ -1163,8 +1207,8 @@ function MessageList({
 
     {/* Mobile Reaction Picker (triggered from context menu) */}
     {reactionPickerMessageId && (
-      <div className="sm:hidden fixed inset-0 z-[10000]">
-        <div className="absolute inset-0 bg-black/50" onClick={() => setReactionPickerMessageId(null)} />
+      <div className="sm:hidden fixed inset-0 z-[10000]" role="dialog" aria-modal="true" aria-label="Add reaction">
+        <div className="absolute inset-0 bg-black/50" aria-hidden="true" onClick={() => setReactionPickerMessageId(null)} />
         <div className="absolute bottom-0 left-0 right-0 pb-[env(safe-area-inset-bottom)]">
           <ReactionPicker
             onSelect={(emoji) => handleReactionSelect(reactionPickerMessageId, emoji)}
@@ -1252,6 +1296,7 @@ function MessageList({
               await api.reportMessage(reportMessageId, reportReason.trim());
               setReportMessageId(null);
               setReportReason('');
+              toast.success('Report submitted. Thanks for letting us know.');
             } catch (err) {
               setReportError(err.message);
             } finally {

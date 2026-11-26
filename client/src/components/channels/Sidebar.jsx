@@ -5,7 +5,7 @@
  * Supports drag-and-drop channel reordering for admins.
  */
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -406,6 +406,7 @@ function Sidebar({
       setSnoozeMenuOpen(false);
     } catch (error) {
       console.error('Snooze failed:', error);
+      toast.error(error.message || 'Failed to update snooze');
     }
   };
 
@@ -555,10 +556,20 @@ function Sidebar({
     }
   };
 
-  const handleCreateChannel = (e) => {
+  // The parent reports failure (and toasts it) by resolving `false` — keep
+  // the modal open with the typed name intact so the user can retry.
+  const creatingRef = useRef(false); // blocks double-submit while the request is in flight
+  const handleCreateChannel = async (e) => {
     e.preventDefault();
-    if (newChannelName.trim()) {
-      onCreateChannel(newChannelName, isPrivate, selectedGroupId || null);
+    if (newChannelName.trim() && !creatingRef.current) {
+      creatingRef.current = true;
+      let ok;
+      try {
+        ok = await onCreateChannel(newChannelName, isPrivate, selectedGroupId || null);
+      } finally {
+        creatingRef.current = false;
+      }
+      if (ok === false) return;
       setShowCreateChannel(false);
       setNewChannelName('');
       setIsPrivate(false);
@@ -566,10 +577,17 @@ function Sidebar({
     }
   };
 
-  const handleCreateGroup = (e) => {
+  const handleCreateGroup = async (e) => {
     e.preventDefault();
-    if (newGroupName.trim()) {
-      onCreateGroup(newGroupName);
+    if (newGroupName.trim() && !creatingRef.current) {
+      creatingRef.current = true;
+      let ok;
+      try {
+        ok = await onCreateGroup(newGroupName);
+      } finally {
+        creatingRef.current = false;
+      }
+      if (ok === false) return;
       setShowCreateGroup(false);
       setNewGroupName('');
     }
@@ -666,6 +684,7 @@ function Sidebar({
       onMuteChannel?.(contextMenu.id, newMuted);
     } catch (err) {
       if (import.meta.env.DEV) console.error('Failed to toggle mute:', err);
+      toast.error(err.message || `Failed to ${newMuted ? 'mute' : 'unmute'} channel`);
     }
     setContextMenu(null);
   };

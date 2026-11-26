@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { useTheme } from '../../context/ThemeContext';
 import api from '../../services/api';
 import { formatDuration } from '../../utils/formatDuration';
@@ -59,7 +60,7 @@ function Badge({ label, color, bgColor }) {
 
 export default function SetlistDetailScreen({ navigation, route }) {
   const { setlistId, workspaceId, editing: startEditing, addSongs: startAddingSongs } = route.params;
-  const { colors } = useTheme();
+  const { colors, mode } = useTheme();
   const { isTablet, contentMaxWidth } = useLayout();
   const insets = useSafeAreaInsets();
 
@@ -511,7 +512,7 @@ export default function SetlistDetailScreen({ navigation, route }) {
               </Text>
             </TouchableOpacity>
             {editing && (
-              <TouchableOpacity onPress={() => removeItem(item)} style={styles.removeButton} accessibilityRole="button" accessibilityLabel="Remove MC">
+              <TouchableOpacity onPress={() => removeItem(item)} style={styles.removeButton} hitSlop={REMOVE_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Remove MC">
                 <Text style={styles.removeText} maxFontSizeMultiplier={1.5}>{'\u2715'}</Text>
               </TouchableOpacity>
             )}
@@ -529,7 +530,12 @@ export default function SetlistDetailScreen({ navigation, route }) {
     }
 
     const songRow = (
-      <View style={[styles.itemRow, { backgroundColor: colors.bgSecondary }]} accessible accessibilityLabel={`${songNumber}. ${item.song?.title || 'Unknown'}${item.song?.artist ? ` by ${item.song.artist}` : ''}`} accessibilityHint={editing ? 'Drag to reorder' : 'Tap to view song details'}>
+      <View style={[styles.itemRow, { backgroundColor: colors.bgSecondary }]} accessible accessibilityLabel={`${songNumber}. ${item.song?.title || 'Unknown'}${item.song?.artist ? ` by ${item.song.artist}` : ''}`} accessibilityHint={editing ? 'Drag to reorder' : 'Tap to view song details'}
+        // The row is one accessible element, which hides the Remove button
+        // inside it from VoiceOver — offer it as a custom action instead.
+        accessibilityActions={editing ? REMOVE_A11Y_ACTIONS : undefined}
+        onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'remove') removeItem(item); }}
+      >
         <Text style={[styles.songNumber, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>{songNumber}</Text>
         <View style={styles.itemContent}>
           <Text style={[styles.songTitle, { color: colors.textPrimary }]} numberOfLines={1} maxFontSizeMultiplier={1.6}>
@@ -550,7 +556,7 @@ export default function SetlistDetailScreen({ navigation, route }) {
           </Text>
         ) : null}
         {editing ? (
-          <TouchableOpacity onPress={() => removeItem(item)} style={styles.removeButton} accessibilityRole="button" accessibilityLabel={`Remove ${item.song?.title || 'song'}`}>
+          <TouchableOpacity onPress={() => removeItem(item)} style={styles.removeButton} hitSlop={REMOVE_HIT_SLOP} accessibilityRole="button" accessibilityLabel={`Remove ${item.song?.title || 'song'}`}>
             <Text style={styles.removeText} maxFontSizeMultiplier={1.5}>{'\u2715'}</Text>
           </TouchableOpacity>
         ) : (
@@ -744,6 +750,12 @@ export default function SetlistDetailScreen({ navigation, route }) {
       {/* Song Picker Modal */}
       <Modal visible={showSongPicker} animationType="slide" onRequestClose={closeSongPicker}>
         <SafeAreaView style={[styles.pickerContainer, { backgroundColor: colors.bgPrimary }]} accessibilityViewIsModal>
+          {/* The modal paints the page background under the status bar, but
+            the bar is still styled for the navigation header of the screen
+            underneath (light icons on a light surface in light themes).
+            Mounted only while the modal is open; expo-status-bar restores
+            the previous style on unmount. */}
+          <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
           <View style={[styles.pickerHeader, { backgroundColor: colors.bgSecondary }]}>
             <View style={styles.pickerHeaderSide} />
             <View style={styles.pickerHeaderCenter}>
@@ -975,6 +987,12 @@ export default function SetlistDetailScreen({ navigation, route }) {
     </View>
   );
 }
+
+// The remove (x) is ~24pt; this slop brings its tappable area up to the
+// platform minimum without moving it closer to the drag handle visually.
+const REMOVE_SLOP = Math.max(0, (MIN_TOUCH_TARGET - 24) / 2);
+const REMOVE_HIT_SLOP = { top: REMOVE_SLOP, bottom: REMOVE_SLOP, left: REMOVE_SLOP, right: REMOVE_SLOP };
+const REMOVE_A11Y_ACTIONS = [{ name: 'remove', label: 'Remove from setlist' }];
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

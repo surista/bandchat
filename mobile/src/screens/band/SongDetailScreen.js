@@ -47,10 +47,13 @@ function SongAudioPlayer({ url, filename, colors }) {
   // broadcast (see MessageBubble.js's AudioAttachment) — lets this player
   // ignore its own broadcast while still pausing every other one.
   const playerIdRef = useRef({});
+  const aliveRef = useRef(true);
+  const supersededRef = useRef(false);
 
   useEffect(() => {
     const listener = (startedBy) => {
       if (startedBy === playerIdRef.current) return;
+      supersededRef.current = true;
       if (soundRef.current) {
         soundRef.current.pauseAsync().catch(() => {});
       }
@@ -58,6 +61,7 @@ function SongAudioPlayer({ url, filename, colors }) {
     };
     const unsubscribe = subscribeAudioPause(listener);
     return () => {
+      aliveRef.current = false;
       unsubscribe();
       if (soundRef.current) {
         soundRef.current.unloadAsync().catch(() => {});
@@ -82,6 +86,7 @@ function SongAudioPlayer({ url, filename, colors }) {
       broadcastAudioPlay(playerIdRef.current);
       // Set audio mode so sound plays through speakers (not earpiece)
       setLoading(true);
+      supersededRef.current = false;
       await Audio.setAudioModeAsync({
         allowsRecordingIOS: false,
         playsInSilentModeIOS: true,
@@ -103,6 +108,12 @@ function SongAudioPlayer({ url, filename, colors }) {
           }
         }
       );
+      // Left the screen, or another player started, while this was still
+      // loading: it would otherwise autoplay with nothing able to stop it.
+      if (!aliveRef.current || supersededRef.current) {
+        newSound.unloadAsync().catch(() => {});
+        return;
+      }
       soundRef.current = newSound;
       setPlaying(true);
     } catch (err) {
@@ -373,14 +384,15 @@ export default function SongDetailScreen({ navigation, route }) {
         onPress: async () => {
           try {
             await api.deleteSong(songId);
-            navigation.goBack();
+            // Delete sits in the edit form: skip the unsaved-changes prompt.
+            leaveWithoutPrompt(() => navigation.goBack());
           } catch (err) {
             Alert.alert('Error', 'Failed to delete song');
           }
         },
       },
     ]);
-  }, [song, songId, navigation]);
+  }, [song, songId, navigation, leaveWithoutPrompt]);
 
   const handleLogPractice = useCallback(async () => {
     const dur = parseInt(practiceDuration, 10);
@@ -463,8 +475,14 @@ export default function SongDetailScreen({ navigation, route }) {
     setLoadError(null);
     setLoading(true);
     try {
-      const data = await api.getSong(songId);
+      // Retry path: fetch attachments too, as the initial load does —
+      // otherwise a song recovered via Retry showed "No attachments".
+      const [data, atts] = await Promise.all([
+        api.getSong(songId),
+        api.getSongAttachments(songId).catch(() => []),
+      ]);
       setSong(data);
+      setAttachments(atts);
       populateForm(data);
     } catch (err) {
       setLoadError(err.message || 'Failed to load song');
@@ -687,8 +705,8 @@ export default function SongDetailScreen({ navigation, route }) {
 
         {/* Key Picker Modal */}
         <Modal visible={showKeyPicker} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowKeyPicker(false)}>
-          <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowKeyPicker(false)} accessibilityRole="button" accessibilityLabel="Dismiss key picker">
-            <View style={[styles.keyPickerContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal>
+          <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowKeyPicker(false)} accessible={false} accessibilityRole="button" accessibilityLabel="Dismiss key picker">
+            <View style={[styles.keyPickerContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => setShowKeyPicker(false)}>
               <Text style={[styles.keyPickerTitle, { color: colors.textPrimary }]} accessibilityRole="header">Select Key</Text>
               <PressableRow
                 style={[styles.keyOption, !key && { backgroundColor: colors.bgTertiary }]}
@@ -899,8 +917,8 @@ export default function SongDetailScreen({ navigation, route }) {
       <Modal visible={showPracticeModal} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowPracticeModal(false)}>
         {/* Bottom sheet with two inputs — lift it above the keyboard. */}
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowPracticeModal(false)} accessibilityRole="button" accessibilityLabel="Dismiss practice modal">
-          <View style={[styles.practiceModalContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} onStartShouldSetResponder={() => true} accessibilityViewIsModal>
+        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowPracticeModal(false)} accessible={false} accessibilityRole="button" accessibilityLabel="Dismiss practice modal">
+          <View style={[styles.practiceModalContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} onStartShouldSetResponder={() => true} accessibilityViewIsModal onAccessibilityEscape={() => setShowPracticeModal(false)}>
             <Text style={[styles.practiceModalTitle, { color: colors.textPrimary }]} accessibilityRole="header">Log Practice</Text>
             <Text style={[styles.practiceModalSong, { color: colors.textSecondary }]}>
               {song?.title}

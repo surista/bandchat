@@ -26,6 +26,7 @@ import PressableRow from '../../components/PressableRow';
 import ActionSheet from '../../components/ActionSheet';
 import api from '../../services/api';
 import { useLayout } from '../../hooks/useLayout';
+import useModalDiscardGuard from '../../hooks/useModalDiscardGuard';
 
 function timeAgo(dateStr) {
   try {
@@ -59,9 +60,22 @@ export default function PollsScreen({ navigation, route }) {
   const [allowMultiple, setAllowMultiple] = useState(false);
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [creating, setCreating] = useState(false);
+  const requestCloseForm = useModalDiscardGuard(showCreate, [question, description, options, allowMultiple, isAnonymous], () => setShowCreate(false));
 
   // Action sheet
   const [selectedPoll, setSelectedPoll] = useState(null);
+
+  // Closing/deleting a poll is limited to its creator or a workspace admin on
+  // the server — only offer the actions to people who can use them.
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    api.getWorkspace(workspaceId).then(ws => {
+      const membership = ws.members?.find(m => m.userId === user?.id);
+      if (!cancelled) setIsAdmin(membership?.role === 'ADMIN');
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [workspaceId, user?.id]);
   const [showActions, setShowActions] = useState(false);
 
   const loadingRef = useRef(loading);
@@ -251,17 +265,17 @@ export default function PollsScreen({ navigation, route }) {
   const renderPoll = useCallback(({ item: poll }) => {
     const hasVoted = poll.userVotes?.length > 0;
     const showResults = hasVoted || poll.isClosed;
-    const isCreator = poll.createdBy?.id === user?.id;
+    const canManage = isAdmin || poll.createdBy?.id === user?.id;
     const pollSelections = selections[poll.id] || [];
     const isVoting = voting[poll.id];
 
     return (
       <PressableRow
         style={[styles.pollCard, { backgroundColor: colors.bgSecondary }, poll.isClosed && styles.closedCard]}
-        onLongPress={() => { setSelectedPoll(poll); setShowActions(true); }}
+        onLongPress={canManage ? () => { setSelectedPoll(poll); setShowActions(true); } : undefined}
         delayLongPress={400}
-        accessibilityRole="button"
-        accessibilityLabel={`Poll: ${poll.question}. Long press for options`}
+        accessibilityRole={canManage ? 'button' : undefined}
+        accessibilityLabel={`Poll: ${poll.question}${canManage ? '. Long press for options' : ''}`}
       >
         <View style={styles.pollHeader}>
           <Text style={[styles.pollQuestion, { color: colors.textPrimary }]}>{poll.question}</Text>
@@ -368,7 +382,7 @@ export default function PollsScreen({ navigation, route }) {
         )}
       </PressableRow>
     );
-  }, [colors, user?.id, selections, voting, toggleSelection, handleVote]);
+  }, [colors, user?.id, isAdmin, selections, voting, toggleSelection, handleVote]);
 
   if (loading) {
     return (
@@ -390,6 +404,7 @@ export default function PollsScreen({ navigation, route }) {
       </SafeAreaView>
     );
   }
+
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer]} edges={['bottom']}>
@@ -434,10 +449,10 @@ export default function PollsScreen({ navigation, route }) {
       />
 
       {/* Create Modal */}
-      <Modal visible={showCreate} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowCreate(false)}>
+      <Modal visible={showCreate} transparent animationType="fade" statusBarTranslucent onRequestClose={requestCloseForm}>
         <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
           <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]} accessibilityViewIsModal>
-            <ScrollView showsVerticalScrollIndicator={false} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
               <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>Create Poll</Text>
 
               <Text style={[styles.modalLabel, { color: colors.textSecondary }]}>Question *</Text>

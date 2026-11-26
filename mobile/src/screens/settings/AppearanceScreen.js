@@ -4,7 +4,6 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
-  Pressable,
   Switch,
   StyleSheet,
   LayoutAnimation,
@@ -18,6 +17,8 @@ import { selectionFeedback } from '../../utils/haptics';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import userPreferences, { useUserPreference } from '../../services/userPreferences';
+import { MIN_TOUCH_TARGET } from '../../utils/touchTarget';
+import PressableRow from '../../components/PressableRow';
 
 const themeKeys = Object.keys(themes);
 
@@ -89,7 +90,7 @@ export default function AppearanceScreen({ route }) {
             ].map(opt => {
               const isActive = modeSetting === opt.value;
               return (
-                <Pressable
+                <PressableRow
                   key={opt.value}
                   onPress={() => { selectionFeedback(); setModeSetting(opt.value); }}
                   style={[
@@ -107,7 +108,7 @@ export default function AppearanceScreen({ route }) {
                   >
                     {opt.label}
                   </Text>
-                </Pressable>
+                </PressableRow>
               );
             })}
           </View>
@@ -250,7 +251,7 @@ const styles = StyleSheet.create({
   },
   segment: {
     flex: 1,
-    minHeight: 44,
+    minHeight: MIN_TOUCH_TARGET,
     paddingHorizontal: 12,
     justifyContent: 'center',
     alignItems: 'center',

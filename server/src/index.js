@@ -38,7 +38,8 @@ import { createApp } from './app.js';
 import { setupSocketHandlers, cleanupInterval as socketCleanupInterval } from './socket/handlers.js';
 import prisma from './lib/prisma.js';
 import { createBackupWithVerification, cleanupOldBackups, sendBackupAlert } from './services/backup.js';
-import { isConfigured as isR2Configured, deleteFile } from './lib/storage.js';
+import { isConfigured as isR2Configured } from './lib/storage.js';
+import { deleteUploadedFiles } from './lib/uploadRefs.js';
 import { deleteVercelProject, deleteGithubRepo } from './services/websiteDeployment.js';
 
 const app = createApp();
@@ -189,18 +190,14 @@ httpServer.listen(PORT, async () => {
                 prisma.recording.findMany({ where: { workspaceId: ws.id }, select: { url: true } }),
                 prisma.gigMedia.findMany({ where: { gig: { workspaceId: ws.id } }, select: { url: true } }),
               ]);
-              const r2PublicUrl = process.env.R2_PUBLIC_URL || '';
               // Attachments contribute their thumbnail too — it's a separate R2
               // object, and a purge that skips it leaves the file behind forever
               // with no DB row left to find it by.
               const allUrls = [...attachments, ...songAttachments, ...recordings, ...gigMedia]
                 .flatMap(r => [r.url, r.thumbnailUrl])
                 .filter(Boolean);
-              for (const url of allUrls) {
-                if (url.startsWith(r2PublicUrl)) {
-                  try { await deleteFile(url.replace(`${r2PublicUrl}/`, '')); } catch { /* best effort */ }
-                }
-              }
+              // Skips any file another workspace's rows still point at.
+              await deleteUploadedFiles(allUrls);
             }
           } catch (err) {
             console.error(`R2 cleanup warning during workspace purge ${ws.id}:`, err);

@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
-import { useColorScheme } from 'react-native';
+import { useColorScheme, Appearance, Platform } from 'react-native';
 import { getUiString, setUiString, getUiState, setUiState } from '../services/storage';
 import userPreferences from '../services/userPreferences';
 
@@ -162,6 +162,26 @@ const themes = {
   },
 };
 
+// Luminance above which text on a primary colour switches from white to dark.
+// The strict WCAG crossover against #111827 is ~0.20, and at 0.4 most theme
+// primaries carry white text at only ~2.4-3.3:1. Lowering this flips the text
+// on every primary-coloured button in every theme from white to dark, so it is
+// a brand decision to be made with the themes on screen -- not changed blind.
+const PRIMARY_TEXT_LUMINANCE_CROSSOVER = 0.4;
+
+/**
+ * Text colour with the better contrast on a given primary/accent colour.
+ * `colors.primaryText` is this for the active theme; use the function when
+ * painting on another theme's primary (e.g. a workspace's own accent).
+ */
+export function primaryTextFor(hex) {
+  try {
+    return hexLuminance(hex) > PRIMARY_TEXT_LUMINANCE_CROSSOVER ? '#111827' : '#ffffff';
+  } catch {
+    return '#ffffff';
+  }
+}
+
 function hexLuminance(hex) {
   const r = parseInt(hex.slice(1, 3), 16) / 255;
   const g = parseInt(hex.slice(3, 5), 16) / 255;
@@ -295,6 +315,30 @@ export function ThemeProvider({ children }) {
     ? (systemColorScheme === 'light' ? 'light' : 'dark')
     : modeSetting;
 
+  // Make native UI follow the in-app Light/Dark setting. Alerts, action
+  // sheets, the keyboard, context menus and system pickers are drawn by the
+  // OS from the app's interface style, so with the phone in dark mode and the
+  // app set to Light they all came up dark over a light app. 'auto' hands
+  // control back to the system (null).
+  //
+  // No feedback loop: this effect depends only on the *setting*. The override
+  // does change what useColorScheme() returns, but `mode` above ignores the
+  // system scheme unless the setting is 'auto' — and in 'auto' the override
+  // is cleared, so useColorScheme() is the real system value again.
+  //
+  // iOS only for now: on Android this goes through
+  // AppCompatDelegate.setDefaultNightMode, which is a uiMode configuration
+  // change — verify on a device that it doesn't recreate the activity before
+  // enabling it there.
+  useEffect(() => {
+    if (!loaded || Platform.OS !== 'ios') return;
+    try {
+      Appearance.setColorScheme(modeSetting === 'auto' ? null : modeSetting);
+    } catch {
+      // Cosmetic — never let it break theming
+    }
+  }, [modeSetting, loaded]);
+
   // Resolve which theme to actually use
   const currentTheme = (activeWorkspaceId && workspaceThemes[activeWorkspaceId]) || globalTheme;
 
@@ -373,6 +417,11 @@ export function ThemeProvider({ children }) {
     setUiString('bandchat-mode', modeSetting);
     setUiString('bandchat-density', messageDensity);
     setUiState('bandchat-workspace-themes', workspaceThemes);
+    // Only sync once prefs have hydrated. On a cold start this effect first
+    // runs with this device's stored values while the prefs cache is still
+    // empty, so every value looked "changed" and was pushed to the server —
+    // overwriting a theme picked on another device before it could arrive.
+    if (!userPreferences.isLoaded()) return;
     userPreferences.set('theme.global', globalTheme);
     userPreferences.set('theme.mode', modeSetting);
     userPreferences.set('theme.density', messageDensity);
@@ -448,7 +497,7 @@ export function ThemeProvider({ children }) {
     const isLightHeader = hexLuminance(theme.sidebar) > 0.4;
     const headerText = isLightHeader ? '#111827' : '#ffffff';
     // Primary button text: ensure contrast against primary color
-    const primaryText = hexLuminance(theme.primary) > 0.4 ? '#111827' : '#ffffff';
+    const primaryText = primaryTextFor(theme.primary);
 
     return {
       ...theme,

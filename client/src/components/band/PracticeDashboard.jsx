@@ -215,8 +215,9 @@ function PracticeDashboard({ workspaceId }) {
                         </span>
                         <button
                           onClick={() => setDeleteSession(session)}
-                          className="opacity-0 group-hover:opacity-100 p-1 text-[var(--color-text-muted)] hover:text-red-400 transition-all"
+                          className="reveal-on-hover p-1 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 text-[var(--color-text-muted)] hover:text-red-400 transition-all"
                           title="Delete session"
+                          aria-label="Delete practice session"
                         >
                           🗑️
                         </button>

@@ -37,12 +37,15 @@ function WorkspaceSwitcher({ visible, currentWorkspace, workspaces = [], onSelec
       <Pressable
         style={styles.overlay}
         onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="Dismiss workspace switcher"
+        // Not accessible itself: an accessible parent collapses its subtree
+        // into one VoiceOver element, hiding the list.
+        accessible={false}
       >
         <Pressable
           onPress={() => {}}
+          accessible={false}
           accessibilityViewIsModal
+          onAccessibilityEscape={onClose}
           style={[
             styles.sheet,
             {

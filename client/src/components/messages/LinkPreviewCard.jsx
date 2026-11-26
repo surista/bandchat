@@ -82,8 +82,9 @@ export default function LinkPreviewCard({ url, onAddToLibrary, isOwn, onDismiss 
         <button
           type="button"
           onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDismiss(); }}
-          className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] flex items-center justify-center text-xs z-10 opacity-0 group-hover:opacity-100 transition-opacity"
+          className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] flex items-center justify-center text-xs z-10 reveal-on-hover before:absolute before:-inset-2.5 before:content-['']"
           title="Remove preview"
+          aria-label="Remove link preview"
         >
           &times;
         </button>

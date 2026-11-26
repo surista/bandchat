@@ -67,7 +67,7 @@ function ResetPassword() {
 
   if (verifying) {
     return (
-      <div className="min-h-screen bg-gray-950 flex flex-col">
+      <div data-dark-surface className="min-h-screen bg-gray-950 flex flex-col">
         <div className="flex-1 flex items-center justify-center p-4">
           <div className="text-white text-xl">Verifying reset link...</div>
         </div>
@@ -76,7 +76,7 @@ function ResetPassword() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-950 flex flex-col">
+    <div data-dark-surface className="min-h-screen bg-gray-950 flex flex-col">
       <div className="flex-1 flex items-center justify-center p-4">
         <div className="w-full max-w-md">
           <div className="text-center mb-8">
@@ -145,7 +145,8 @@ function ResetPassword() {
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white text-sm font-medium"
-                      tabIndex={-1}
+                      aria-pressed={showPassword}
+                      aria-label="Show password"
                     >
                       {showPassword ? 'Hide' : 'Show'}
                     </button>

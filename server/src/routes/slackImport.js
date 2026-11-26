@@ -12,6 +12,7 @@ import { getPlanLimits } from '../lib/planLimits.js';
 import { convertSlackText } from '../services/slackTextConverter.js';
 import slackEmojiMap from '../services/slackEmojiMap.js';
 import { uploadFile } from '../lib/storage.js';
+import { validateFileType } from './uploads.js';
 
 const router = express.Router();
 
@@ -77,6 +78,66 @@ function getSession(id) {
 }
 
 // Multer for ZIP upload (100MB limit)
+// Slack export files are fetched from URLs written inside the uploaded ZIP --
+// i.e. chosen by whoever built the ZIP. Without a host allowlist that is a
+// read-anything SSRF: the server fetches the URL and republishes the response
+// body on the public R2 domain.
+const SLACK_FILE_HOSTS = ['files.slack.com', 'slack-files.com', 'slack-edge.com'];
+const SLACK_FILE_MAX_BYTES = 100 * 1024 * 1024;
+const SLACK_FILE_TIMEOUT_MS = 30_000;
+const SLACK_FILES_MAX_PER_IMPORT = 2000;
+
+function isSlackHostedUrl(urlString) {
+  try {
+    const url = new URL(urlString);
+    if (url.protocol !== 'https:' || url.port) return false;
+    const host = url.hostname.toLowerCase();
+    return SLACK_FILE_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+  } catch {
+    return false;
+  }
+}
+
+// Slack exports point avatars at Slack's CDN or, for users without a custom
+// photo, at Gravatar.
+function isSlackAvatarUrl(urlString) {
+  if (isSlackHostedUrl(urlString)) return true;
+  try {
+    const url = new URL(urlString);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && !url.port && (host === 'gravatar.com' || host.endsWith('.gravatar.com'));
+  } catch {
+    return false;
+  }
+}
+
+async function downloadSlackFile(urlString) {
+  if (!isSlackHostedUrl(urlString)) throw new Error('Not a Slack file URL');
+  let current = urlString;
+  for (let hop = 0; hop < 4; hop++) {
+    const response = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(SLACK_FILE_TIMEOUT_MS) });
+    if (response.status >= 300 && response.status < 400) {
+      const next = new URL(response.headers.get('location') || '', current).toString();
+      // Every hop has to stay on Slack -- a redirect is the easy way around
+      // an allowlist that only checks the first URL.
+      if (!isSlackHostedUrl(next)) throw new Error('Redirected off Slack');
+      current = next;
+      continue;
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (Number(response.headers.get('content-length') || 0) > SLACK_FILE_MAX_BYTES) throw new Error('File too large');
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of response.body) {
+      total += chunk.length;
+      if (total > SLACK_FILE_MAX_BYTES) throw new Error('File too large');
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  }
+  throw new Error('Too many redirects');
+}
+
 const zipUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 100 * 1024 * 1024 },
@@ -323,7 +384,9 @@ router.post('/workspace/:workspaceId/import', authenticate, isWorkspaceAdmin, re
       if (!bcId || !workspaceMemberIds.has(bcId)) continue;
       const slackUser = slackUserMap.get(slackId);
       const slackAvatar = slackUser?.profile?.image_192 || slackUser?.profile?.image_72;
-      if (!slackAvatar) continue;
+      // avatarUrl is global to the user -- only accept a real Slack-hosted
+      // image, not whatever URL the ZIP's users.json contains.
+      if (typeof slackAvatar !== 'string' || slackAvatar.length > 2048 || !isSlackAvatarUrl(slackAvatar)) continue;
       try {
         await prisma.user.updateMany({
           where: { id: bcId, avatarUrl: null },
@@ -595,6 +658,19 @@ router.post('/workspace/:workspaceId/update-files', authenticate, isWorkspaceAdm
 
       const zip = new AdmZip(req.file.buffer);
       const entries = zip.getEntries();
+
+      // Same zip bomb guards as /parse -- this endpoint had none.
+      if (entries.length > MAX_ZIP_ENTRIES) {
+        return res.status(400).json({ error: `ZIP contains too many entries (${entries.length}). Maximum allowed is ${MAX_ZIP_ENTRIES}.` });
+      }
+      let totalExtractedSize = 0;
+      for (const entry of entries) {
+        totalExtractedSize += entry.header.size;
+        if (totalExtractedSize > MAX_EXTRACTED_SIZE) {
+          return res.status(400).json({ error: 'ZIP extracted size exceeds 500MB limit. This may be a zip bomb.' });
+        }
+      }
+
       const entryMap = new Map(entries.map(e => [e.entryName.replace(/\\/g, '/'), e]));
 
       // Parse users.json and channels.json
@@ -757,39 +833,42 @@ router.post('/workspace/:workspaceId/update-files', authenticate, isWorkspaceAdm
           }
 
           try {
-            // Download file from Slack
-            const response = await fetch(downloadUrl);
-            if (!response.ok) {
+            if (results.filesDownloaded >= SLACK_FILES_MAX_PER_IMPORT) {
+              results.filesSkipped++;
+              continue;
+            }
+
+            // Download file from Slack (Slack hosts only, size- and time-capped)
+            let buffer;
+            try {
+              buffer = await downloadSlackFile(downloadUrl);
+            } catch (downloadError) {
               results.filesFailed++;
               results.errors.push({
                 type: 'download',
                 file: file.name,
-                error: `HTTP ${response.status}`
+                error: downloadError.message
               });
               continue;
             }
-
-            const buffer = Buffer.from(await response.arrayBuffer());
             results.filesDownloaded++;
 
-            // Determine file type
-            const mimeType = file.mimetype || 'application/octet-stream';
-            let attachmentType = 'DOCUMENT';
-            let category = 'documents';
+            const filename = String(file.name || file.title || 'file').slice(0, 255);
 
-            if (mimeType.startsWith('image/')) {
-              attachmentType = 'IMAGE';
-              category = 'images';
-            } else if (mimeType.startsWith('video/')) {
-              attachmentType = 'VIDEO';
-              category = 'videos';
-            } else if (mimeType.startsWith('audio/')) {
-              attachmentType = 'AUDIO';
-              category = 'audio';
+            // Type comes from the file's own bytes, exactly as for a normal
+            // upload. The ZIP's `mimetype` field used to be stored as the R2
+            // Content-Type verbatim, so "text/html" published attacker HTML on
+            // the upload domain.
+            const { valid, detectedType, fileCategory } = await validateFileType(buffer, filename);
+            if (!valid) {
+              results.filesSkipped++;
+              continue;
             }
+            const mimeType = detectedType;
+            const attachmentType = fileCategory;
+            const category = { IMAGE: 'images', VIDEO: 'video', AUDIO: 'audio', DOCUMENT: 'documents' }[fileCategory];
 
             // Upload to R2
-            const filename = file.name || file.title || 'file';
             const { url, size } = await uploadFile(buffer, filename, mimeType, category);
 
             // Create attachment record

@@ -6,6 +6,8 @@ import {
   StyleSheet,
   Pressable,
   Platform,
+  ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -47,8 +49,11 @@ const ACTIONS = [
   { key: 'report', label: 'Report Message', icon: 'warning-outline', notOwn: true, destructive: true },
 ];
 
-function MessageActionSheet({ visible, onClose, onAction, onQuickReaction, isOwnMessage, isPinned, isBookmarked, hideReply, hasImageAttachment, hasVideoAttachment }) {
+// `hiddenActions`: keys of actions the host screen doesn't support (e.g. the
+// thread view has no pinning) — hidden rather than listed and doing nothing.
+function MessageActionSheet({ visible, onClose, onAction, onQuickReaction, isOwnMessage, isPinned, isBookmarked, hideReply, hiddenActions, hasImageAttachment, hasVideoAttachment }) {
   const { colors } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [quickEmojis, setQuickEmojis] = useState(() => peekFrequentEmojis(QUICK_COUNT));
 
@@ -59,6 +64,7 @@ function MessageActionSheet({ visible, onClose, onAction, onQuickReaction, isOwn
   const filteredActions = ACTIONS.filter(a =>
     (!a.ownOnly || isOwnMessage) && (!a.notOwn || !isOwnMessage) &&
     !(hideReply && a.key === 'reply') &&
+    !(hiddenActions && hiddenActions.includes(a.key)) &&
     (!a.imageOnly || hasImageAttachment) &&
     (!a.videoOnly || hasVideoAttachment)
   ).map(a => {
@@ -81,12 +87,17 @@ function MessageActionSheet({ visible, onClose, onAction, onQuickReaction, isOwn
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-      <Pressable style={styles.overlay} onPress={onClose}>
+    <Modal visible={visible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+      {/* accessible={false} on both wrappers: an accessible parent collapses
+          its whole subtree into one VoiceOver element, which made every row
+          in the sheet unreachable. Touch handling is unaffected. */}
+      <Pressable style={styles.overlay} onPress={onClose} accessible={false}>
         <Pressable
           style={[styles.sheet, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 16) }]}
           onPress={() => {}}
+          accessible={false}
           accessibilityViewIsModal
+          onAccessibilityEscape={onClose}
         >
           {/* Quick Reaction Row */}
           <View style={[styles.quickReactionRow, { borderBottomColor: colors.border }]}>
@@ -121,10 +132,12 @@ function MessageActionSheet({ visible, onClose, onAction, onQuickReaction, isOwn
               accessibilityRole="button"
               accessibilityLabel="Open full emoji picker"
             >
-              <Text style={styles.quickReactionPlus} maxFontSizeMultiplier={1.5}>+</Text>
+              <Text style={[styles.quickReactionPlus, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>+</Text>
             </Pressable>
           </View>
 
+          {/* Scrolls when the rows don't fit (small phones, landscape). */}
+          <ScrollView style={{ maxHeight: Math.max(windowHeight * 0.5, 160) }} bounces={false}>
           {filteredActions.map((action, i) => (
             <PressableRow
               key={action.key}
@@ -143,17 +156,18 @@ function MessageActionSheet({ visible, onClose, onAction, onQuickReaction, isOwn
               accessibilityLabel={action.label}
               accessibilityHint={ACTION_HINTS[action.key]}
             >
-              <Ionicons name={action.icon} size={20} color={action.destructive ? '#EF4444' : colors.textSecondary} style={styles.actionIcon} />
+              <Ionicons name={action.icon} size={20} color={action.destructive ? colors.error : colors.textSecondary} style={styles.actionIcon} />
               <Text
                 style={[
                   styles.actionLabel,
-                  { color: action.destructive ? '#EF4444' : colors.textPrimary },
+                  { color: action.destructive ? colors.error : colors.textPrimary },
                 ]}
               maxFontSizeMultiplier={1.2}>
                 {action.label}
               </Text>
             </PressableRow>
           ))}
+          </ScrollView>
           {Platform.OS === 'ios' && (
             <PressableRow
               style={[styles.cancelButton, { backgroundColor: colors.bgTertiary }]}
@@ -209,7 +223,6 @@ const styles = StyleSheet.create({
   quickReactionPlus: {
     fontSize: 24,
     fontWeight: '300',
-    color: '#999',
   },
   actionRow: {
     flexDirection: 'row',

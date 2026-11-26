@@ -1,7 +1,7 @@
 # BandChat Testing Protocol
 
 > Comprehensive testing strategy for web and mobile platforms.
-> Last updated: 2026-03-23
+> Last updated: 2026-11-20 (v1.07.79 — manual cases added for features shipped since v1.06.63; coverage numbers refreshed)
 
 ---
 
@@ -26,17 +26,17 @@
 
 | Layer | Coverage | Details |
 |-------|----------|---------|
-| **Server API** | **Good** — 35 files, 374 tests | All 29 route modules tested against real PostgreSQL. Auth, authorization, plan gating, soft-delete, compliance all covered. |
+| **Server API** | **Good** — 37 files, ~420 tests | Route modules tested against real PostgreSQL. Auth, authorization, plan gating, soft-delete, compliance all covered. |
 | **Mobile lint** | **Basic** — ESLint only | `no-undef`, `react-hooks/rules-of-hooks`, `react-hooks/exhaustive-deps`. Catches broken imports and hook violations. |
-| **Mobile smoke** | **Minimal** — 17 import checks | Validates that 7 components, 7 screens, 3 utilities can be imported without crashing. No functional tests. |
-| **Web client** | **None** | No test framework, no test files, no test scripts. Build check (Vite) catches syntax errors only. |
+| **Mobile unit** | **Partial** — 19 files, ~240 tests (Jest, `npm test`) | Utilities, services, and selected components. `npm run test:smoke` runs the import-smoke checks in `mobile/__tests__/`. |
+| **Web client** | **Partial** — 24 files, ~300 tests (Vitest, `npm test`) | Services, utils, contexts, and selected message components. Not yet run in CI. |
 | **E2E** | **None** | No Playwright, Cypress, Detox, or Maestro setup on any platform. |
-| **CI/CD** | **Partial** | Server tests run on PRs. Mobile ESLint runs always. Web build check runs always. No E2E, no coverage gates. |
+| **CI/CD** | **Partial** | Server tests run on PRs. Mobile ESLint runs always. Web build check runs always. Web/mobile unit tests, E2E, and coverage gates are not in CI. A husky pre-commit hook runs `lint-staged`. |
 
 ### What We're Missing
 
-1. **Web component tests** — 64 components, 4 contexts, 4 hooks, 6 services with zero test coverage
-2. **Mobile functional tests** — 52 screens, 14 components, 150+ API methods, 4 contexts untested
+1. **Web component tests** — ~90 components; only a handful (message components) have tests
+2. **Mobile functional tests** — 55 screens, 22 components, 150+ API methods mostly untested
 3. **Integration tests** — No tests verifying client↔server↔socket flows end-to-end
 4. **Visual regression** — No screenshot comparison for UI changes
 5. **Accessibility tests** — No automated WCAG checks (axe-core, etc.)
@@ -92,7 +92,7 @@
 
 ## 3. Server API Tests (Existing)
 
-### Current Coverage: 35 Files, 374 Tests
+### Current Coverage: 37 Files, ~420 Tests
 
 Already well-covered. Here's what exists and what gaps remain:
 
@@ -130,7 +130,8 @@ Already well-covered. Here's what exists and what gaps remain:
 
 ```bash
 cd server
-npm test                          # Run all 35 test files (serial, ~60s)
+npm test                          # Run all 37 test files (serial)
+npm run test:unit                 # Unit tests only, no database
 npm run test:verbose              # With detailed output
 npm run test:file -- tests/auth   # Single file
 ```
@@ -525,9 +526,9 @@ export function renderWithProviders(ui, options = {}) {
 
 ```bash
 cd mobile
-npm test              # Single run
-npm run test:watch    # Watch mode
-npm run test:coverage # With coverage
+npm test              # Single run (jest src/)
+npm run test:smoke    # Import-smoke checks in __tests__/
+npx jest --watch      # Watch mode (no npm script)
 ```
 
 ---
@@ -711,6 +712,10 @@ Use these checklists when making changes. Test on **both web and Android** unles
 | A10 | Session persistence | ☐ | ☐ | Login → close app/tab → reopen → still logged in |
 | A11 | Biometric lock | N/A | ☐ | Enable biometric → background app 5min → reopen → biometric prompt |
 | A12 | Account deletion | ☐ | ☐ | Settings > Security > Delete → enter password → confirm → account deleted, logged out |
+| A13 | Turnstile on signup (enabled) | ☐ | ☐ | With `TURNSTILE_SECRET_KEY` + `VITE_TURNSTILE_SITE_KEY` / `EXPO_PUBLIC_TURNSTILE_SITE_KEY` set: web shows the widget on the signup form; mobile opens the Turnstile modal on Sign Up → complete challenge → account created |
+| A14 | Turnstile rejection + retry | ☐ | ☐ | Submit a signup that fails server-side (e.g. duplicate email) → widget/token resets (tokens are single-use) → fix the error → a fresh challenge is required and the retry succeeds. A request with no/invalid token gets a 400 and no account is created |
+| A15 | Turnstile disabled | ☐ | ☐ | Unset the site keys and `TURNSTILE_SECRET_KEY` → no widget/modal appears → signup works without a challenge |
+| A16 | Multi-tab session | ☐ | N/A | Log in, open 2–3 tabs → leave them past token expiry → use each tab and reload → no tab is bounced to login (tokens sync via `BroadcastChannel`). Logging out in one tab logs out the others (regression for v1.07.39/v1.07.52/v1.07.72) |
 
 ### 7.2 Messaging
 
@@ -735,16 +740,27 @@ Use these checklists when making changes. Test on **both web and Android** unles
 | M16a | Edit own reply in thread | ☐ | N/A | Hover own reply → ✏️ → edit → Enter → text updates inline + `(edited)` indicator (web; mobile uses message detail screen) |
 | M16b | Delete own reply in thread | ☐ | N/A | Hover own reply → 🗑️ → confirm → reply removed; other users see it disappear via socket |
 | M16c | Scroll-back through history (deep) | ☐ | ☐ | In a channel with >100 messages, scroll up to top → older pages load until oldest message reached (regression for v1.06.58 cursor bug + v1.06.60 DOM-cap bug) |
+| M16d | Expand replies inline | ☐ | ☐ | Web: Settings → Theme; mobile: Settings → Appearance → turn on "Expand replies inline" → threaded messages show replies indented under the parent in the channel, with the "N replies" button still opening the thread. Setting syncs to your other devices. Off by default |
+| M16e | Inline replies stay live | ☐ | ☐ | With inline replies on and a thread visible, another user replies → reply appears inline without reload. Inline replies are read-only (edit/react from the thread panel) |
+| M16f | Open thread reply from Activity / All Messages | ☐ | ☐ | Tap a thread reply in Activity or All Messages (including one in an old thread) → channel opens, thread panel opens on that reply (regression for v1.07.62) |
 | M17 | Pin message | ☐ | ☐ | Long-press → Pin → message appears in pinned messages panel |
 | M18 | Save message (bookmark) | ☐ | ☐ | Long-press → Save → appears in Saved Messages view |
 | M19 | Real-time delivery | ☐ | ☐ | Open same channel on two devices → send from one → appears on other within 2s |
 | M20 | Typing indicator | ☐ | ☐ | User A types → User B sees "A is typing..." |
 | M21 | Unread badge | ☐ | ☐ | Receive message in other channel → badge count increments → open channel → badge clears |
 | M22 | Message search | ☐ | ☐ | Send unique message → search for it → result found → click → navigates to message |
+| M22a | Jump to an old message | ☐ | ☐ | Search for (or deep-link to) a message several hundred messages back → channel opens on that message, highlighted, with history above and below it (not the latest page) |
+| M22b | Page forward from an anchored window | ☐ | ☐ | After M22a, scroll down → newer pages load in order with no gaps or duplicates until the present is reached; "Jump to latest" disappears once caught up |
+| M22c | New messages while anchored | ☐ | ☐ | After M22a (not caught up), have another user send a message → it is NOT appended after the gap; "Jump to latest" is shown → tap it → latest page loads with the new message |
+| M22d | Send while anchored | ☐ | ☐ | After M22a, send a message → view jumps to latest and your message appears once (no duplicate) |
+| M22e | Search this channel | N/A | ☐ | Tap the search icon in the channel header → results limited to the current channel → tap a result → jumps to and highlights it as in M22a |
 | M23 | All Messages timeline | ☐ | ☐ | Open All Messages → shows messages from all channels in order |
 | M24 | Empty channel state | ☐ | ☐ | New channel with no messages → shows helpful empty state |
 | M25 | Report message | ☐ | ☐ | Long-press → Report → select reason → confirm → report submitted |
 | M26 | Block user | ☐ | ☐ | Profile → Block → user's messages hidden → Settings > Blocked > Unblock |
+| M27 | Video playback in chat | ☐ | ☐ | Send a video → play/pause/scrub/fullscreen controls respond on every tap (mobile: repeat 10+ times; regression for v1.07.53/v1.07.55). Long-press on the video still opens reactions |
+| M28 | Download video | ☐ | ☐ | Web: hover a video attachment → Download → file saves with its original name. Mobile: long-press → Save Video → grant media permission → video appears in Photos/Gallery |
+| M29 | Large audio/video upload | ☐ | ☐ | Attach an audio or video file between 50MB and 500MB → uploads and plays; a file over 500MB is rejected with a clear error |
 
 ### 7.3 Channels & Workspace
 
@@ -799,6 +815,11 @@ Use these checklists when making changes. Test on **both web and Android** unles
 | SL10 | Venue logo on print | ☐ | ☐ | Gig with venue logo → print → logo appears on PDF |
 | SL11 | Delete setlist | ☐ | ☐ | Delete → confirm → removed from list |
 | SL12 | Pin setlist to channel | ☐ | ☐ | Pin → expandable in channel → songs listed |
+| SL13 | Print preview opens | ☐ | N/A | Setlist → Print / Export → preview modal shows a visible, full-size render of the printed page (regression for v1.07.50 collapsed iframe) |
+| SL14 | Adjust print font size | ☐ | N/A | In preview, press +/- → preview re-renders at the new size, clamped to min/max → reset returns to auto-fit |
+| SL15 | Print + Word from preview | ☐ | N/A | From preview: Print → browser print dialog matches preview; Export Word → `.doc` downloads and opens in Word with the same layout, font size, and times |
+| SL16 | Export timing + song count | ☐ | ☐ | Setlist with MC sections and set breaks → song count excludes MCs/breaks; printed/exported set times match the in-app totals (regression for v1.07.38/v1.07.48) |
+| SL17 | Personal notes in export | ☐ | N/A | Add a personal note to a setlist song → include notes in Print/Word → your note appears; another member's export does not show it |
 
 ### 7.6 Gigs & Calendar
 
@@ -819,6 +840,10 @@ Use these checklists when making changes. Test on **both web and Android** unles
 | G13 | iCal feed | N/A | ☐ | Generate token → subscribe URL → events appear in device calendar |
 | G14 | Add to device calendar | N/A | ☐ | Tap "Add to Calendar" → creates event in native calendar app |
 | G15 | Cross-workspace gig view | ☐ | ☐ | Multiple workspaces with gigs → "All Gigs" shows combined calendar |
+| G16 | Create tentative gig | ☐ | ☐ | New gig → mark Tentative → pick 1+ channels → save → gig shows a Tentative badge; an auto-generated gig card is posted in each selected channel (no workspace-wide "New Gig" push) |
+| G17 | Confirm tentative gig | ☐ | ☐ | As admin, open the tentative gig → Confirm → status becomes Scheduled, posted cards update to show CONFIRMED in place |
+| G18 | Reject tentative gig | ☐ | ☐ | As admin, open a tentative gig → Reject → posted cards are removed from those channels |
+| G19 | Tentative gig permissions + visibility | ☐ | ☐ | As a non-admin, Confirm/Reject are not offered (API returns 403). A tentative gig does not appear in the band website data, public iCal feed, achievements, or timeline until confirmed |
 
 ### 7.7 Band Management
 
@@ -893,6 +918,21 @@ Use these checklists when making changes. Test on **both web and Android** unles
 | E10 | Deleted workspace member | ☐ | ☐ | Admin removes user while they're online → user kicked, redirect to workspace list |
 | E11 | Soft-deleted workspace | ☐ | ☐ | Admin deletes workspace → all members see removed, can't access |
 | E12 | Plan downgrade | ☐ | ☐ | PRO → FREE → gated features show upgrade prompt |
+| E13 | Browser/device back after deep link | ☐ | ☐ | Open the app via a deep link / notification → press back repeatedly → each press navigates back, never silently does nothing (regression for v1.07.60) |
+
+### 7.11 Android Keyboard, Insets & Back Guard
+
+Run on Android 15+ (edge-to-edge is forced) and at least one older Android version. iOS spot-check where noted.
+
+| # | Test Case | Web | Android | Steps |
+|---|-----------|-----|---------|-------|
+| K1 | Composer above keyboard | N/A | ☐ | Channel and thread: focus the input → composer **and its formatting toolbar** sit directly above the keyboard, nothing hidden behind it |
+| K2 | Forms above keyboard | N/A | ☐ | Gig/song/venue edit, Log Practice sheet, Workspace Defaults dialog, signup/login → focus the bottom-most field → it scrolls/pads into view above the keyboard (also inside Modals) |
+| K3 | Bottom insets | N/A | ☐ | FABs, bottom sheets, last list rows (Activity, Saved, Timeline), and the stage plot editor clear the system navigation bar in both gesture and 3-button nav modes |
+| K4 | Back with unsaved edits | N/A | ☐ | Edit a gig, song, medley, recording, or venue → change a field → press Android back (iOS: swipe back) → "Discard changes?" prompt → Cancel keeps the edits, Discard leaves. With no changes, back leaves immediately |
+| K5 | Back closes sub-forms | N/A | ☐ | Kitty and Timeline add/edit forms → back acts as Cancel and returns to the list (doesn't leave the screen) |
+| K6 | Back in Live Mode / voice note | N/A | ☐ | Live Mode: a single back does not exit (needs a double back). Recording a voice note: back discards it; Discard/Send buttons work |
+| K7 | Notification channels | N/A | ☐ | Fresh install → grant notifications → Android Settings shows BandChat's channels; a mention, a message, and an event push each have their distinct vibration pattern |
 
 ---
 
@@ -904,21 +944,24 @@ Use this matrix to determine which checklists to run based on what changed:
 
 | Change Area | Automated Tests to Run | Manual Checklists to Run |
 |-------------|----------------------|-------------------------|
-| **Server auth routes** | `npm test -- tests/auth` | A1–A12 |
-| **Server message routes** | `npm test -- tests/messages` | M1–M26 |
+| **Server auth routes** | `npm test -- tests/auth` | A1–A16 |
+| **Server message routes** | `npm test -- tests/messages` | M1–M29 (incl. M22a–e for the `/around` endpoint) |
 | **Server any route** | `npm test` (all server tests) | Related checklist section |
 | **Socket handlers** | Socket handler tests (when added) | M19–M21, E1, E10 |
-| **Web auth components** | `cd client && npm test -- auth` | A1–A12 |
-| **Web messaging components** | `cd client && npm test -- Message` | M1–M26 |
+| **Web auth components** | `cd client && npm test -- auth` | A1–A16 |
+| **Web messaging components** | `cd client && npm test -- Message` | M1–M29 |
 | **Web any component** | `cd client && npm test` | Related section + N7, N9, N10 |
-| **Mobile auth screens** | `cd mobile && npm test -- Login` | A1–A12 (Android only) |
-| **Mobile messaging screens** | `cd mobile && npm test -- Channel Message` | M1–M26 (Android only) |
+| **Mobile auth screens** | `cd mobile && npm test -- Login` | A1–A15 |
+| **Mobile messaging screens** | `cd mobile && npm test -- Channel Message` | M1–M29, K1 |
 | **Mobile any screen** | `cd mobile && npm test` | Related section (Android only) |
 | **Prisma schema change** | All server tests + manual CRUD tests | Full manual test of affected models |
 | **CSS/theme changes** | Visual spot-check | T5–T8, verify 3+ themes |
 | **Package dependency update** | All tests + build check | Smoke test core flows |
 | **Navigation changes** | E2E tests | N1–N10 |
-| **File upload changes** | Upload tests | M5–M7, G7, S8, E2–E3 |
+| **File upload changes** | Upload tests | M5–M7, M27–M29, G7, S8, E2–E3 |
+| **Gig status / public surfaces** | `npm test -- tests/gigs tests/website` | G16–G19 |
+| **Setlist export** | `cd client && npm test -- setlist` | SL9, SL13–SL17 |
+| **Mobile forms / keyboard / navigation** | `cd mobile && npm run lint` | K1–K6, N7–N8, E13 |
 
 ### Pre-Release Checklist
 
@@ -933,11 +976,12 @@ Version: ___________
 Tester: ___________
 
 AUTOMATED (must all pass):
-☐ Server tests: cd server && npm test (374 tests)
+☐ Server tests: cd server && npm test
 ☐ Web build: cd client && npm run build (no errors)
-☐ Web tests: cd client && npm test (when implemented)
+☐ Web tests: cd client && npm test
 ☐ Mobile lint: cd mobile && npm run lint (no errors)
-☐ Mobile tests: cd mobile && npm test (when implemented)
+☐ Mobile tests: cd mobile && npm test
+☐ Version bump passed the release-notes drift check (client + mobile releaseNotes.js identical)
 ☐ Web E2E: cd client && npx playwright test (when implemented)
 
 MANUAL SMOKE TEST (15 minutes — critical path):
@@ -951,15 +995,16 @@ MANUAL SMOKE TEST (15 minutes — critical path):
 ☐ Switch themes (web + Android)
 ☐ Push notification received + tap navigates (Android)
 ☐ Deep link opens correct screen (Android)
-☐ Search finds message (web + Android)
+☐ Search finds message and jumps to it, including an old one (web + Android)
+☐ Signup with Turnstile enabled (web + Android)
 ☐ Logout + login (web + Android)
 
 PLATFORM-SPECIFIC:
 ☐ Web: Check 3 browsers (Chrome, Firefox, Safari/Edge)
 ☐ Web: Responsive — test at 375px, 768px, 1440px
 ☐ Android: Test on emulator + physical device
-☐ Android: Keyboard doesn't cover inputs
-☐ Android: Back button navigates correctly
+☐ Android: Keyboard doesn't cover inputs (K1–K2, Android 15+)
+☐ Android: Back button navigates correctly; unsaved-edit guard prompts (K4)
 ☐ Android: Empty states render right-side-up (not flipped in inverted FlatList)
 
 RESULT: ☐ PASS  ☐ FAIL (list failures below)
@@ -1080,6 +1125,8 @@ jobs:
 ## 10. Platform Constraints & Workarounds
 
 ### No Mac — What This Means
+
+> **Update (v1.07.79):** development now also happens on a Mac, and store builds run locally (`cd mobile && npm run deploy:ios` / `deploy:android`, which use `eas build --local`). The table below still applies to Windows-only setups.
 
 | Capability | Status | Workaround |
 |-----------|--------|-----------|

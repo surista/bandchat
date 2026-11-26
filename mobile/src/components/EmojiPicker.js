@@ -101,8 +101,10 @@ function EmojiPicker({ visible, onClose, onSelect }) {
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <Pressable style={styles.overlay} onPress={onClose} accessibilityRole="button" accessibilityLabel="Dismiss emoji picker">
-        <Pressable style={[styles.container, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 16) }]} accessibilityViewIsModal>
+      {/* accessible={false} on both wrappers — an accessible parent collapses
+          its subtree into a single VoiceOver element, hiding the picker. */}
+      <Pressable style={styles.overlay} onPress={onClose} accessible={false}>
+        <Pressable style={[styles.container, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 16) }]} accessible={false} accessibilityViewIsModal onAccessibilityEscape={onClose}>
           {/* Drag handle */}
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
 

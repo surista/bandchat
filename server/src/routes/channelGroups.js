@@ -60,8 +60,11 @@ router.post('/workspace/:workspaceId', authenticate, apiLimiter, isWorkspaceMemb
 
     const { name } = req.body;
 
-    if (!name || name.trim().length === 0) {
+    if (typeof name !== 'string' || name.trim().length === 0) {
       return res.status(400).json({ error: 'Group name is required' });
+    }
+    if (name.length > 100) {
+      return res.status(400).json({ error: 'Group name must be 100 characters or less' });
     }
 
     // Get highest position
@@ -157,7 +160,13 @@ router.put('/workspace/:workspaceId/reorder', authenticate, apiLimiter, isWorksp
 
     // Notify workspace members via socket
     const io = req.app.get('io');
-    io.to(`workspace:${req.params.workspaceId}`).emit('channelGroups:reordered', groups);
+    // `groups[].channels` is filtered to what THIS admin can see -- which
+    // includes their private channels. The broadcast goes to everyone, and no
+    // client reads the nested channels, so send the groups without them.
+    io.to(`workspace:${req.params.workspaceId}`).emit(
+      'channelGroups:reordered',
+      groups.map(({ channels: _channels, ...group }) => group)
+    );
 
     res.json(groups);
   } catch (error) {
@@ -193,8 +202,17 @@ router.put('/:groupId', authenticate, apiLimiter, async (req, res) => {
       return res.status(403).json({ error: 'Admin access required' });
     }
 
-    if (name !== undefined && name.trim().length === 0) {
+    if (name !== undefined && (typeof name !== 'string' || name.trim().length === 0)) {
       return res.status(400).json({ error: 'Group name is required' });
+    }
+    if (name !== undefined && name.length > 100) {
+      return res.status(400).json({ error: 'Group name must be 100 characters or less' });
+    }
+    if (position !== undefined && !Number.isInteger(position)) {
+      return res.status(400).json({ error: 'Invalid position' });
+    }
+    if (isCollapsed !== undefined && typeof isCollapsed !== 'boolean') {
+      return res.status(400).json({ error: 'Invalid isCollapsed' });
     }
 
     const updated = await prisma.channelGroup.update({
@@ -206,6 +224,15 @@ router.put('/:groupId', authenticate, apiLimiter, async (req, res) => {
       },
       include: {
         channels: {
+          // Same visibility rule as the list endpoint: public channels plus
+          // the caller's own private ones (this used to return every private
+          // channel and DM name in the group).
+          where: {
+            OR: [
+              { isPrivate: false },
+              { members: { some: { userId: req.user.id } } }
+            ]
+          },
           orderBy: { position: 'asc' },
           select: {
             id: true,
@@ -217,9 +244,11 @@ router.put('/:groupId', authenticate, apiLimiter, async (req, res) => {
       }
     });
 
-    // Notify workspace members via socket
+    // Notify workspace members via socket -- without the nested channels,
+    // which are scoped to the caller (no client reads them from this event).
     const io = req.app.get('io');
-    io.to(`workspace:${group.workspaceId}`).emit('channelGroup:updated', updated);
+    const { channels: _channels, ...broadcastGroup } = updated;
+    io.to(`workspace:${group.workspaceId}`).emit('channelGroup:updated', broadcastGroup);
 
     res.json(updated);
   } catch (error) {

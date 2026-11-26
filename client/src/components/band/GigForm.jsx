@@ -7,6 +7,7 @@ import { getCurrencySymbol } from '../../utils/currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import { useToast } from '../../context/ToastContext';
+import { isMultiDay as isMultiDayRange, rollEndPastMidnight } from '../../utils/gigDates';
 
 function formatCommentDate(iso) {
   try {
@@ -236,13 +237,13 @@ function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConf
   // Detect multi-day: endDate exists and is on a different day than date
   const isMultiDay = () => {
     if (!gig?.date || !gig?.endDate) return false;
-    const start = format(new Date(gig.date), 'yyyy-MM-dd');
-    const end = format(new Date(gig.endDate), 'yyyy-MM-dd');
-    return start !== end;
+    // A late finish (21:00 → 01:00) is stored on the next day but is still a
+    // single-day event.
+    return isMultiDayRange(gig.date, gig.endDate);
   };
 
   const getEndDate = () => {
-    if (gig?.endDate) return format(new Date(gig.endDate), 'yyyy-MM-dd');
+    if (gig?.endDate && isMultiDayRange(gig.date, gig.endDate)) return format(new Date(gig.endDate), 'yyyy-MM-dd');
     return '';
   };
 
@@ -598,7 +599,12 @@ function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConf
       // Combine date and time fields
       const startDateTime = new Date(`${formData.startDate}T${formData.startTime}`);
       const endDateStr = formData.multiDay && formData.endDate ? formData.endDate : formData.startDate;
-      const endDateTime = new Date(`${endDateStr}T${formData.endTime}`);
+      // Single-day event whose end time is at/before its start runs past
+      // midnight — without this it was saved ending before it began.
+      const rawEnd = new Date(`${endDateStr}T${formData.endTime}`);
+      const endDateTime = endDateStr === formData.startDate
+        ? rollEndPastMidnight(startDateTime, rawEnd)
+        : rawEnd;
 
       const saveData = {
         title: formData.title,
@@ -814,20 +820,28 @@ function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConf
               )}
 
               <div className="relative">
-                <label className="modal-label">
-                  Date <span className="text-red-400">*</span>
-                </label>
-                <div
-                  className="modal-input cursor-pointer flex items-center justify-between"
+                <span className="modal-label" id="gig-date-label">
+                  Date <span className="text-red-400" aria-hidden="true">*</span>
+                </span>
+                {/* A real button (keyboard + screen-reader operable) that opens
+                    the native picker of the visually hidden input below. The
+                    input stays in the form for `required` validation but is
+                    taken out of the tab order so there's a single, visible stop. */}
+                <button
+                  type="button"
+                  className="modal-input cursor-pointer flex items-center justify-between text-left"
+                  aria-labelledby="gig-date-label gig-date-value"
+                  disabled={readOnly}
+                  aria-haspopup="dialog"
                   onClick={() => document.getElementById('gig-date-picker').showPicker?.() || document.getElementById('gig-date-picker').click()}
                 >
-                  <span>
+                  <span id="gig-date-value">
                     {formData.startDate
                       ? format(new Date(formData.startDate + 'T00:00:00'), 'dd-MMM-yyyy')
                       : 'Select date'}
                   </span>
-                  <span className="text-[var(--color-text-muted)]">📅</span>
-                </div>
+                  <span className="text-[var(--color-text-muted)]" aria-hidden="true">📅</span>
+                </button>
                 <input
                   id="gig-date-picker"
                   type="date"
@@ -835,6 +849,8 @@ function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConf
                   onChange={(e) => handleChange('startDate', e.target.value)}
                   className="absolute opacity-0 pointer-events-none"
                   style={{ top: 0, left: 0, width: '1px', height: '1px' }}
+                  aria-label="Date"
+                  tabIndex={-1}
                   required
                 />
               </div>
@@ -856,20 +872,24 @@ function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConf
 
               {formData.multiDay && (
                 <div className="relative">
-                  <label className="modal-label">
-                    End Date <span className="text-red-400">*</span>
-                  </label>
-                  <div
-                    className="modal-input cursor-pointer flex items-center justify-between"
+                  <span className="modal-label" id="gig-end-date-label">
+                    End Date <span className="text-red-400" aria-hidden="true">*</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="modal-input cursor-pointer flex items-center justify-between text-left"
+                    aria-labelledby="gig-end-date-label gig-end-date-value"
+                    disabled={readOnly}
+                    aria-haspopup="dialog"
                     onClick={() => document.getElementById('gig-end-date-picker').showPicker?.() || document.getElementById('gig-end-date-picker').click()}
                   >
-                    <span>
+                    <span id="gig-end-date-value">
                       {formData.endDate
                         ? format(new Date(formData.endDate + 'T00:00:00'), 'dd-MMM-yyyy')
                         : 'Select end date'}
                     </span>
-                    <span className="text-[var(--color-text-muted)]">📅</span>
-                  </div>
+                    <span className="text-[var(--color-text-muted)]" aria-hidden="true">📅</span>
+                  </button>
                   <input
                     id="gig-end-date-picker"
                     type="date"
@@ -878,6 +898,8 @@ function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConf
                     onChange={(e) => handleChange('endDate', e.target.value)}
                     className="absolute opacity-0 pointer-events-none"
                     style={{ top: 0, left: 0, width: '1px', height: '1px' }}
+                    aria-label="End date"
+                    tabIndex={-1}
                     required
                   />
                 </div>
@@ -1533,7 +1555,7 @@ function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConf
                               <button
                                 type="button"
                                 onClick={() => handleDeleteMedia(item.id)}
-                                className="absolute top-1 right-1 z-10 w-6 h-6 bg-black/60 hover:bg-red-600 text-white rounded-full flex items-center justify-center text-sm opacity-0 group-hover/media:opacity-100 transition-opacity"
+                                className="absolute top-1 right-1 z-10 w-6 h-6 bg-black/60 hover:bg-red-600 text-white rounded-full flex items-center justify-center text-sm reveal-on-hover before:absolute before:-inset-2.5 before:content-['']"
                                 aria-label="Remove attachment"
                               >
                                 ×

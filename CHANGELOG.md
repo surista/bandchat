@@ -2,6 +2,433 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.80] - 2026-11-26
+
+Fixes from the iOS/Android UI/UX and bug review (web, iOS, Android). Verified by lint, unit tests and builds; not exercised on a device before release.
+
+### Fixed
+
+- **Messages typed offline are no longer sent twice.** A failed text send was written to two independent queues (AsyncStorage and the SQLite sync queue) and both flushed on reconnect. The sync queue is now the only sender; the bubble stays "pending" until delivered, and only genuine network failures are queued (a 4xx is reported instead of retried forever). `mobile/src/screens/workspace/ChannelScreen.js`.
+- **Unread badges keep updating for channels you've already visited (mobile + web).** Leaving a channel emitted `channel:leave`, which removed the socket from the room `message:new` is broadcast to, so the channel list / sidebar heard nothing for that channel until the next reconnect. Neither client leaves rooms on unmount any more. `ChannelScreen.js`, `client/src/components/channels/ChannelView.jsx`.
+- **The socket recovers on its own.** Reconnection attempts are unlimited (it used to give up for good after five), an auth-rejected handshake reconnects after the token refresh, and returning to the foreground kicks a dead socket. `mobile/src/context/SocketContext.js`.
+- **A revoked session returns to the login screen** instead of leaving a signed-in-looking app where every request fails. `onSessionExpired` now fires from `refreshAccessToken()`. `mobile/src/services/api.js`.
+- **Push taps:** a tap that launches the app from killed is now handled, and gig / announcement / poll pushes open the calendar, announcements or polls instead of doing nothing. `App.js`, `mobile/src/services/notifications.js`.
+- **Admin "Remove from Workspace" and "Reset Password" work again** (the action sheet's `onClose` cleared the selected member before the follow-up modal used it). `WorkspaceMembersScreen.js`.
+- **Money fields accept `12,50` and `1,500`** instead of silently saving 12 and 1 (new `mobile/src/utils/parseAmount.js`; Kitty amounts, starting balance, gig pay).
+- **Calendar:** availability is keyed on the gig's local day rather than its UTC date; today's events and gigs in progress stay under Upcoming until the day ends (mobile + web); gig cards pick up the workspace currency without a reload.
+- **Announcements and polls only offer create/edit/delete to people the server will allow** (admins; poll creator).
+- **Leaving or deleting a channel returns to the existing channel list** instead of pushing a second one on top of the dead channel. Search results opened from "Search this channel" return to that channel; `#channel` links push a new screen instead of mutating the current one.
+- **Grouped messages show their "N replies" link.** A failed message edit keeps the text and shows an error. Voice-message failures show an error and respect anchored windows. Save Image/Video from the action sheet uses a named file. Activity and All Messages jump to the tapped message.
+- **Audio:** recordings and voice messages play with the iPhone ring switch off (shared `prepareAudioPlayback()`), and a track still loading when you leave the screen or start another no longer plays with nothing to stop it.
+- **Bulk song import no longer splits on bare hyphens** ("Jay-Z", "Ob-La-Di"); same separators as web, including `Title - Short name - Artist`.
+- **Login / Signup / Forgot Password are readable in light mode** (title, footer and status bar now contrast with the dark page).
+- **Website settings show a retry state when loading fails** rather than a blank form whose Save/Deploy would overwrite the live config.
+- **Purchases:** a failed server sync after a successful payment says so and points to Restore, instead of "Purchase Failed".
+- Smaller: deleting from a dirty gig/song/recording edit form no longer asks "Discard changes?" afterwards; a venue can't be saved mid image upload; modal forms no longer swallow the first tap; Saved Messages / All Messages headers in light mode; song list view toggle one step behind; recordings filter rows growing to fill the screen; practice dashboard and pinned messages keeping loaded data on a failed refresh; biometric lock skipped after a slow resume; "What's New" showing the whole history to new users; new users can reach "Join with invite code" from onboarding.
+
+- **A gig that ends after midnight is saved correctly (mobile + web).** A single-day event whose end time is earlier than its start (21:00 → 01:00) was stored ending before it began; the end now rolls to the next day, and every list, calendar and detail view treats that as one late-finishing day rather than a two-day event. New `utils/gigDates.js` on both clients (`isMultiDay`, `rollEndPastMidnight`, `lastEventDay`).
+- **Android back no longer discards a half-filled form.** The contact, band member, announcement and poll forms live in a `Modal`, whose `onRequestClose` closed them outright; they now ask first when something was entered (new `mobile/src/hooks/useModalDiscardGuard.js`).
+- **Opening the app with no connection keeps you signed in.** A cold start that couldn't reach the server fell through to the Login screen; it now shows a "Can't reach BandChat" screen with Try Again, and retries when the app returns to the foreground. `RootNavigator.js`, `AuthContext.js`.
+- **Invite links opened before signing in are kept** and applied after login or signup instead of being dropped. `App.js`.
+- **Theme no longer reverts to this device's old choice.** On cold start the theme effect pushed the device's stored theme to the server before server preferences had loaded, overwriting a change made elsewhere. `mobile/src/context/ThemeContext.js`.
+- **Stage plot editor reports failed saves** ("Not saved — tap to retry") instead of always showing "Auto-saved".
+- **iOS event time picker stays open while you set both hour and minute** (it closed after the first wheel change). Tap the field again to hide it.
+
+## [1.07.79] - 2026-11-20
+
+### Fixed
+
+- **Android push notifications can actually register.** The Firebase config was never wired into the build, so Expo could not issue an Android push token and every Android device silently went without push. `mobile/app.config.js` now sets `googleServicesFile` from the `GOOGLE_SERVICES_JSON` EAS file env var, falling back to the newly committed `mobile/google-services.json`, and omits it when neither exists so builds still succeed. Android notification channels are now created by a new `ensureAndroidChannels()` before the permission prompt and independently of token registration, rather than after `getExpoPushTokenAsync` — previously a token failure meant the channels were never created at all. `mobile/src/services/notifications.js`.
+
+- **Forms on Android are no longer hidden under the keyboard.** Android 15+ forces edge-to-edge, so the window stops resizing for the keyboard (including inside RN Modals) and the old `Platform.OS === 'ios' ? 'padding' : undefined` pattern left most Android forms covered. Every `KeyboardAvoidingView` now comes from `react-native-keyboard-controller` with `behavior="padding"` on both platforms, and `KeyboardProvider` wraps the app in `App.js`. The hand-rolled Android padding in `ChannelScreen`/`ThreadScreen` that left the composer toolbar under the keyboard is gone; the Log Practice sheet and Workspace Defaults dialog now avoid the keyboard, and the stage plot canvas stops re-measuring while it is open.
+
+- **Bottom-anchored UI clears the Android navigation bar.** FABs, the stage editor, detail screens, the Activity/Saved/Timeline lists, bottom sheets and the image viewer (in landscape) pad by real `useSafeAreaInsets()` values instead of hardcoded numbers.
+
+- **Back no longer silently discards unsaved edits.** A new `useDiscardChangesGuard` hook (`mobile/src/hooks/useDiscardChangesGuard.js`) asks before leaving the gig, song, medley, recording and venue edit modes; the Kitty and Timeline sub-forms treat back as Cancel; onboarding back steps through the wizard; Live Mode needs a double back. Back also discards an in-progress voice note, which gains explicit Discard/Send buttons in `MessageInput.js`.
+
+- **Google Play subscriptions show and purchase correctly.** Play reports subscription products as `productId:basePlanId`, so the package lookup in `UpgradeScreen.js` never matched; it now keys by the bare id. Play's pending payments get a "Payment Pending" alert instead of being treated as a failure (the RevenueCat webhook activates the plan once it clears), and a **Manage Subscription** button appears for a renewing subscription bought on the current platform's store.
+
+- **BandChat appears in the Android share sheet for photos.** The share-intent filters defaulted to `text/*`, so the app showed up for links (and then did nothing) but never for images. Now `image/*`, matching iOS.
+
+- **Smaller Android fixes.** The biometric lock covers the full screen on tablets; admin long-press on a member works again; the density picker is an `<ActionSheet>` (its 4-button `Alert` lost Cancel on Android, which drops buttons past three); Android-appropriate biometric wording; the Notifications screen shows the OS permission status; the Google Calendar subscribe URL is fixed; no photo-permission gate on Android; status bar and header colours follow the theme (headerless routes follow the page background via `HEADERLESS_ROUTES` in `App.js`); setlist transition padding saves.
+
+### Notes
+
+- New mobile dependency: `react-native-keyboard-controller` 1.18.5.
+- New optional EAS env var `GOOGLE_SERVICES_JSON` (file); `mobile/google-services.json` is now committed as the fallback.
+- Mobile-only — no server or schema changes beyond the version bump. CLAUDE.md gained development notes on keyboard avoidance, edge-to-edge insets, the back-gesture guard and status-bar style.
+
+## [1.07.78] - 2026-11-20
+
+### Security
+
+- **Tentative gigs can no longer be used to leak or bypass the confirm flow.** Announcement cards can only be posted to non-DM channels the creator can see (public, or private channels they belong to), and never for personal events. Confirm/reject are now conditional updates on `status: 'PENDING'`, so concurrent requests cannot both win (the loser gets a 409). The generic gig edit can no longer move an event back to `PENDING`, and a non-admin can only withdraw (cancel) a tentative gig, not confirm it. `gig:created` / `gig:updated` socket events for personal gigs now reach only the creator and admins, using the same audience as comments (new `emitGigEvent()` helper). `server/src/routes/gigs.js`.
+
+- **Jump-to-message respects free-plan message retention.** `GET /messages/channel/:channelId/around/:messageId` returns 404 for a target outside the plan's retention window and applies the filter to both halves of the window (it was previously overwritten by the per-side `createdAt` range). `server/src/routes/messages.js`.
+
+### Fixed
+
+- **Jumping to an older message no longer strands you in the past.** An anchored window may not reach the present, so web (`ChannelView.jsx`) and mobile (`ChannelScreen.js`) now track `hasNewer`: newer pages load on scroll-down via the `/around` endpoint's new `?side=after` mode, live `message:new` events are held until the list catches up rather than appended after a gap, reconnect skips its latest-page refetch, sending a message jumps to latest first, and a "Jump to latest" pill is shown. The split-pane `ChannelView` ignores deep links. Inline thread replies fetch once per thread instead of on every message change, and mobile hides blocked users' inline replies.
+
+- **Tentative gig card posting failures no longer return a 500 after the gig was created**, which invited a retry and a duplicate gig. Editing a tentative gig's title, date or venue refreshes the cards already posted to channels.
+
+- **Gig completion validates and de-dupes `songIds` before marking the gig COMPLETED**, so a rejected request leaves the gig untouched and retryable, and a song appearing in two of the gig's setlists no longer fails the ownership check.
+
+- **Signup no longer burns the Turnstile token on a typo.** The server verifies Turnstile after the cheap input checks (still before any DB work), and both clients reset the token after a failed attempt. Mobile's `TurnstileModal` now loads its inline HTML with the app's base URL — Turnstile only runs on allowlisted hostnames and `about:blank` never is — and shows an error with Retry/Cancel instead of silently closing.
+
+- **CSP allowed several things the app needs.** `client/vercel.json` adds `'unsafe-eval'` (Essentia WASM audio analyzer), `blob:` media, R2 and Cloudinary in `connect-src` (dropped by v1.07.70's narrowing), and the Google Sign-In stylesheet.
+
+- **Setlist dates for gig-linked setlists show the right day.** `parseDateOnly` now only treats an exact UTC-midnight value as date-only; the server also copies a gig's full date+time into `performedAt`, and those are real instants whose calendar day is local. `client/src/utils/formatDate.js`, `mobile/src/utils/formatDate.js`.
+
+- Mobile setlist create sheet respects the safe area and supports swipe-to-dismiss; `GigDetailScreen` gains Dynamic Type limits and checkbox accessibility roles.
+
+### Notes
+
+- `/messages/channel/:channelId/around/:messageId` gains a `side=after` query parameter (target + newer rows only).
+
+## [1.07.77] - 2026-11-16
+
+### Fixed
+
+- **Pinned Messages no longer looks empty on iOS.** Pins were saved correctly, but the list drew its rows underneath the translucent large-title header. `PinnedMessagesScreen`, `SavedMessagesScreen`, `ActivityScreen` and `WorkspaceMembersScreen` — missed by the v1.07.24 sweep — now use `contentInsetAdjustmentBehavior="automatic"` (Saved Messages' count moved into the list header for the same reason). Pinned Messages also refetches on every focus, supports pull-to-refresh, and dedupes re-pin socket events.
+
+### Added
+
+- **The mobile channel header shows a pin icon with a count when the channel has pins**, matching web. Pin/unpin gives toast and haptic feedback and updates local state directly. `mobile/src/screens/workspace/ChannelScreen.js`.
+
+## [1.07.76] - 2026-11-13
+
+### Fixed
+
+- **Setlist dates no longer show a day early west of UTC.** `performedAt` is date-only (sent as `YYYY-MM-DD`, stored at UTC midnight) but was displayed through `new Date()` in local time. New `parseDateOnly` / `formatDateOnly` / `toDateOnlyString` helpers in `formatDate.js` on both platforms are used by the web setlist list/detail/export, gig stats and archive, and the mobile list and archive. `GigArchive.jsx` sent `toISOString()` of a local date and now sends `YYYY-MM-DD`.
+
+- **Invalid setlist dates are rejected with a clear 400.** The setlist create, update, import and import-multiset routes previously returned a 500 for garbage input and silently stored loose strings like "Nov 12" as the year 2001. `server/src/routes/setlists.js`.
+
+- A failed background refresh of the mobile setlist list no longer replaces a loaded list with the error screen (stale closure over the first render's empty array).
+
+### Changed
+
+- **Mobile setlist creation is reworked.** The create form is a native page sheet (Cancel / New Setlist / Create) with an optional native date picker (new `OptionalDateField`) and saved-venue suggestions (new `VenueField`); name and description limits match the server. A new setlist opens in edit mode with the song picker up. The picker stays open for multi-add with checkmarks, an "N added" count and Done; adds are queued serially because the server assigns positions with a non-atomic `max()` lookup. It shows real error and empty-repertoire states instead of a misleading "All songs already added". Edit Details gains the date and the detail screen shows it. `SetlistListScreen.js`, `SetlistDetailScreen.js`.
+
+- Setlist cards get a visible "more" button and a VoiceOver action, duplicating confirms with a toast, and the empty list gets a create button. Export matches the venue logo ignoring case/whitespace, the PDF header shows the setlist's date, and stale `transitionPaddingSecs` dependencies are fixed.
+
+## [1.07.75] - 2026-11-13
+
+### Fixed
+
+- **Pushes are no longer delivered for workspaces you have left.** `sendPushToUser` now fails closed for workspace-scoped pushes: recipients are often derived from `ChannelMember` rows or thread participants, so a stale row could deliver a push after the user left. Pushes for non-members or deleted workspaces are dropped and logged at debug level. `server/src/routes/push.js`.
+
+### Changed
+
+- **Users in more than one workspace can tell which band a push came from.** iOS shows the workspace as a native subtitle, so the sender/channel title is never truncated away; web and Android get a `Workspace · title` prefix with the name capped at 20 characters. Single-workspace users see no change.
+
+## [1.07.74] - 2026-10-28
+
+### Notes
+
+- Version bump for the iOS/Android store release, shipping the fixes from v1.07.69–v1.07.73. No code changes.
+
+## [1.07.73] - 2026-10-27
+
+### Fixed
+
+- **Clicking an All Messages, Activity or search item for the channel you're already viewing now jumps to the message.** The channel-init effect that fetches the anchored window is keyed only on `channel.id`, which doesn't change in that case, so nothing re-fetched and the view stayed put. A second effect now handles "same channel, new highlighted message", fetching the anchored window when the target isn't loaded without re-running socket rejoin or mark-as-read. `client/src/components/channels/ChannelView.jsx`.
+
+- **Clicking a second thread-reply item in the same channel opens that thread.** `threadAutoOpenedRef` was a boolean latched on the first open; it now tracks which thread it opened, matching the pattern mobile already used.
+
+## [1.07.72] - 2026-10-27
+
+### Fixed
+
+- **Web users no longer have to log in again on every page refresh.** `POST /api/auth/refresh` used the httpOnly cookie whenever one was present and only fell back to the body token when the cookie was absent. Under some browsers' third-party-cookie policies a cross-site cookie is set once but never updated, so it kept sending an already-rotated, deleted refresh token — which shadowed the valid body token in the same request and failed as "revoked" every time. The route now tries each present candidate (cookie, then body) and only fails if none validate. Server-only; mobile never sends a cookie and is unaffected. `server/src/routes/auth.js`.
+
+## [1.07.71] - 2026-10-27
+
+### Fixed
+
+- **Clicking a search result, in-message link or Activity item for an older message lands on that message.** The scroll-to-target logic only searched the currently loaded page (the latest 50 messages), so anything older silently left the view at the bottom of the channel. A new endpoint, `GET /api/messages/channel/:channelId/around/:messageId`, returns a page centered on the target (`limit` up to 50, default 25) with independent before/after cursors, applying the same block-list and unread-reply enrichment as the regular list. Web (`ChannelView.jsx`) and mobile (`ChannelScreen.js`) try it first on a message deep link and fall back to the latest page if the message isn't found; scrolling up continues to paginate older messages. Both clients gain `api.getMessagesAround()`.
+
+- **No more spurious "not in current view" toast after a search result opens a thread reply.** The main list no longer looks for a reply id among top-level messages once the thread panel has claimed it.
+
+## [1.07.70] - 2026-10-26
+
+### Security
+
+- **Gig completion checks that song IDs belong to the gig's workspace** — the same cross-workspace reference issue fixed for setlists in v1.07.69. `server/src/routes/gigs.js`.
+- **`/api/auth/resend-verification` rate-limits per user instead of per IP**, by running `authenticate` before `authLimiter` as every other authenticated endpoint in `auth.js` does.
+- **The link-preview private-address check also blocks IPv6 link-local (`fe80::/10`).** `server/src/routes/linkPreview.js`.
+- **Web CSP `connect-src` is scoped to the API/socket origin, Google and Cloudflare** instead of a blanket `https:`/`wss:` wildcard. `client/vercel.json`.
+- **Mobile's Turnstile WebView only navigates to its own content and Cloudflare's challenge origin.** `originWhitelist` was `['*']`; it is now scoped, with an `onShouldStartLoadWithRequest` guard. `mobile/src/components/TurnstileModal.js`.
+- **Mobile requests fewer permissions.** MediaLibrary requests are write-only where the app only saves photos/videos, and the unused Android `READ_MEDIA_AUDIO` permission is removed. The `VenueDetailScreen` and `GigDetailScreen` image pickers now check/request photo-library permission first, matching the other pickers.
+
+### Changed
+
+- Auto-link-setlists batches its gig updates into one transaction instead of one awaited update per match; song bulk import creates songs concurrently.
+- Web: three duplicated time-formatting helpers (`formatTime12h`, `addMinutesToTime`, `formatRelativeDate`) consolidated into shared utils; dead code removed (an unused achievements fetch, `getYouTubeEmbedUrl`, an unwired sort toggle).
+- Mobile: removed the entirely unused `mobile/src/hooks/useLocalData.js` (~243 lines) and other dead code; set-break counting duplicated between `SetlistDetailScreen` and `SetlistListScreen` is now a shared, tested helper in `setlistDuration.js`. Fixed a sub-44pt touch target and added missing accessibility labels.
+
+### Notes
+
+- Deliberately deferred: splitting the 1,889-line `GigForm.jsx`, consolidating the ~28 duplicated ownership-check blocks across `setlists.js`/`songs.js`/`gigs.js`, and the Android predictive-back flicker on `OnboardingWizardScreen` (needs a device).
+
+## [1.07.69] - 2026-10-26
+
+### Security
+
+- **Setlists could reference songs and gigs from another workspace.** Adding a song to a setlist and the multi-set import accepted client-supplied `songId` / `gigId` values without checking they belonged to the caller's workspace, so another workspace's song details could be pulled into a setlist, or a setlist attached to another workspace's gig. Both now verify ownership and return 400 otherwise. `server/src/routes/setlists.js`.
+
+- **Link previews pin the connection to the validated IP.** The SSRF/DNS-rebinding guard validated a resolved address, but `fetch()` re-resolved the hostname independently when connecting, so the check did not bind to the connection actually made. Fetches now go through a per-request `undici` `Agent` whose `connect.lookup` returns the validated IP; TLS still verifies against the original hostname. `server/src/routes/linkPreview.js`.
+
+- **Workspace avatar URL validation was a no-op.** The check tested the `isAllowedUploadUrl()` result object (always truthy) rather than its `.valid` field, so any URL was accepted. `server/src/routes/workspaces.js`.
+
+### Notes
+
+- New server dependency: `undici` ^7.29.0.
+
+## [1.07.68] - 2026-10-26
+
+### Security
+
+- **Email signup can now be gated behind a Cloudflare Turnstile CAPTCHA, to block scripted signups.** A batch of one-member bot workspaces had been created through the open `POST /api/auth/signup` endpoint. The endpoint now accepts a `turnstileToken` and verifies it against Cloudflare's `siteverify` API (with the requester's IP) through a new helper, `server/src/lib/turnstile.js`. A missing or invalid token returns `400 "Verification failed. Please try again."`. Web renders the widget inline on the signup form (`client/src/components/auth/TurnstileWidget.jsx`) and keeps *Create Account* disabled until a token arrives. Mobile has no official React Native SDK, so after the user taps *Create Account* it shows the widget in a `react-native-webview` modal (`mobile/src/components/TurnstileModal.js`) and submits once the token posts back. `Signup.jsx`, `SignupScreen.js`, both `AuthContext`s and both `api.js` `signup()` calls pass the token through.
+
+  The feature stays off until it is configured. With no secret key, server verification is a no-op that returns `true`. With no site key, both clients skip the widget entirely. Signup therefore works as before until a Turnstile widget exists in the Cloudflare dashboard and the keys are set.
+
+### Changed
+
+- The web CSP in `client/vercel.json` now allows `https://challenges.cloudflare.com` in `script-src` and `frame-src`.
+
+### Notes
+
+- **New env vars:** `TURNSTILE_SECRET_KEY` (server), `VITE_TURNSTILE_SITE_KEY` (web) and `EXPO_PUBLIC_TURNSTILE_SITE_KEY` (mobile, exposed as `extra.turnstileSiteKey` in `app.config.js`). All three are optional and documented in `server/.env.example` and `client/.env.example`. The two site keys must come from the same widget as the secret.
+- **New mobile native dependency:** `react-native-webview@13.15.0`. It needs a new binary build and cannot ship as an OTA update.
+- Only the email/password `/signup` route is gated. Google sign-in is unchanged.
+
+## [1.07.67] - 2026-10-26
+
+### Added
+
+- **Admin dashboard: select several workspaces and soft-delete them at once.** The Workspaces tab now has a checkbox on each row, a header "select all" checkbox, and a bulk-action bar with *Delete Selected* and *Clear selection*. The selection persists across pages and searches. This uses a new endpoint, **`POST /api/admin/workspaces/bulk-delete`** (`{ workspaceIds: string[] }`, 1–100 per call), which sets `deletedAt` on every matching live workspace. The result is the same 30-day recoverable soft delete, so bulk-deleted workspaces show up under *Deleted* with restore and purge. The endpoint returns `{ deletedCount, deletedNames }` and writes one `admin.workspace.bulk_deleted` audit entry. `server/src/routes/admin.js`, `server/src/admin/admin.js`.
+
+### Notes
+
+- The bulk path calls `updateMany` directly and does not emit a `workspace:deleted` socket event, so members who are online at the time are not notified in real time.
+
+## [1.07.66] - 2026-10-26
+
+### Added
+
+- **Admin dashboard: the Workspaces table has a "Last Login" column.** It shows the most recent `user.login` audit-log entry among the workspace's members, which makes abandoned or bot-created workspaces easy to spot. `GET /api/admin/workspaces` now returns `lastLogin` per workspace, or `null` if no member has a login on record. The value comes from a single `auditLog.groupBy` over the page's member IDs. `server/src/routes/admin.js`, `server/src/admin/admin.js`.
+
+## [1.07.65] - 2026-10-26
+
+### Changed
+
+- **Admin dashboard: Users and Workspaces tables have paging controls above the table as well as below it,** so you no longer have to scroll to the bottom to change page. `server/src/admin/admin.js`, `index.html`, `admin.css`.
+
+## [1.07.64] - 2026-10-26
+
+### Fixed
+
+- **Admin dashboard: the Users and Workspaces tabs only ever showed the 50 most recent rows.** The API was already paginated, but the dashboard never sent `page`/`limit` and had no paging UI, so every row past the first page could not be seen. Both tabs now request pages explicitly and show "Showing X–Y of Z" with Prev/Next. A new search starts again at page 1. Refreshing after an action stays on the current page instead of jumping back to page 1. `server/src/admin/admin.js`, `index.html`, `admin.css`.
+
+## [1.07.63] - 2026-10-11
+
+### Added
+
+- **Optional "Expand replies inline" setting shows thread replies indented under their parent message in the channel feed.** It is off by default. Turn it on in Settings → Theme on web (`SettingsModal.jsx`) or Appearance on mobile (`AppearanceScreen.js`). With it on, replies appear in the feed and the "N replies" button still opens the full thread. The setting is stored as `messages.showRepliesInline` through the existing synced user-preferences mechanism, so there is no schema change. Replies load lazily for each thread through the existing `GET /messages/:id/replies`, and threads that are already expanded stay live through the `message:reply` socket event. `client/src/components/messages/MessageList.jsx`, `mobile/src/screens/workspace/ChannelScreen.js`.
+
+### Notes
+
+- This first pass has deliberate limits. Inline replies are read-only, with no inline edit, delete or react. Mobile renders them as plain text without markdown or mention highlighting, while web reuses `MessageContent` and gets full rendering. A new reply to a thread that is not yet expanded is fetched only when that thread scrolls back into view.
+
+## [1.07.62] - 2026-10-11
+
+### Fixed
+
+- **Clicking a thread reply in Activity or All Messages now opens the thread.** Before, it only switched to the channel. `ActivityFeed.jsx` and `AllMessages.jsx` passed `{ threadId, messageId }` to `onSelectChannel`, but both of `WorkspaceView.jsx`'s handlers (split-pane and full-width) ignored that argument. They now share a `navigateToChannelMessage()` helper that sets `?msg=`/`?thread=`, the same mechanism search results already use.
+
+- **Opening a thread from a notification no longer fails silently when the parent message is old.** Channel lists paginate top-level messages only, so a parent outside the loaded page was never found and the thread simply didn't open. `ChannelView.jsx` (web) and `ChannelScreen.js` (mobile) now fall back to fetching the parent by ID through `GET /messages/:id/replies`, an endpoint that already existed for this case but had never been wired up.
+
+## [1.07.61] - 2026-10-08
+
+### Added
+
+- **Tentative gigs: announce an unconfirmed gig to chosen channels, then confirm or reject it.** When creating a gig, you can mark it *Tentative* and pick the channels to announce it in. It is created with the new `PENDING` status. Instead of the usual workspace-wide "New Gig" push, the server posts an auto-generated "Tentative Gig" card into each chosen channel. A workspace admin can then **confirm** the gig, which sets it to `SCHEDULED` and edits each card to show ✅ CONFIRMED, or **reject** it, which sets it to `CANCELLED` and deletes the cards from those channels. Changing the status away from `PENDING` through the normal `PUT /gigs/:gigId` edit keeps the cards in sync the same way. Web (`GigForm.jsx`, `GigCalendar.jsx`) and mobile (`GigDetailScreen.js`, `GigListScreen.js`) both get the Tentative option with a channel picker, a yellow "Tentative" status badge, and admin-only Confirm/Reject actions. Non-admins see a note that an admin needs to decide.
+
+  - **Schema:** new `GigStatus.PENDING` enum value, and a new **`GigChannelPost`** model (`gigId`, `channelId`, unique `messageId`, cascade on all three relations, `@@unique([gigId, channelId])`) recording which message went to which channel. Back-relations were added to `Gig`, `Channel` and `Message`.
+  - **New endpoints:** `POST /api/gigs/:gigId/confirm` and `POST /api/gigs/:gigId/reject`, admin-only and accepted only while the gig is `PENDING`. `POST /gigs/workspace/:workspaceId` now accepts `status` (`PENDING` or `SCHEDULED` only) and `channelIds`. The channel IDs are checked to belong to the workspace. New client methods are `api.confirmGig()` and `api.rejectGig()` on both platforms.
+
+### Security
+
+- **Unconfirmed gigs are kept off public and derived surfaces.** Every query that treated "not cancelled" as "real" now excludes `PENDING` too: the public band-website data feed (`website.js`), the public iCal feed (`gigs.js`), achievement checks (`achievements.js`) and timeline generation (`timeline.js`).
+
+## [1.07.60] - 2026-10-07
+
+### Fixed
+
+- **The browser and Android back button no longer stops working after opening a deep link.** After a push-notification or copied-link deep link resolved, `WorkspaceView.jsx` removed the `?view=`/`?channel=` params with a raw `window.history.replaceState({}, …)`. The empty state object erased the `{usr, key, idx}` data that React Router's `BrowserHistory` needs to handle `popstate`, so back navigation could fail silently for the rest of the session. That included Capacitor's Android back handler, which calls `window.history.back()`. Both call sites now use `navigate(url, { replace: true })`, the same pattern `ChannelView.jsx` already uses for its `?msg=`/`?thread=` cleanup.
+
+## [1.07.59] - 2026-10-07
+
+### Fixed
+
+- **"Subscribe to Calendar" produced a broken link the first time a workspace used it.** `getCalendarToken` returns `200 { token: null }` when a workspace has never generated an iCal token. That is not an error, so the `try/catch` fallback to `generateCalendarToken` never ran, and the subscribe URL went out with the literal text `token=null`. Both clients now check the token value directly. `client/src/components/band/GigCalendar.jsx`, `mobile/src/screens/band/GigListScreen.js`.
+
+### Notes
+
+- The "What's new" data (`client/src/data/releaseNotes.js`, mirrored in `mobile/`) gained entries for v1.07.56–v1.07.59, which catches up the releases since the last note.
+
+## [1.07.58] - 2026-10-05
+
+### Fixed
+
+- **The band website's per-gig lineup now shows who actually played that gig.** Before, it always showed the band's current roster. `GET /api/gigs/workspace/:workspaceId` returned attendees without `bandMember.instruments`, so the public Lineup section in the website template fell back to the global roster and showed departed or swapped members instead of, for example, a one-off fill-in. Each attendee's instruments are now worked out from their `InstrumentStint` history as of that gig's date by a new `resolveInstrumentsAsOfDate()` in `server/src/routes/gigs.js`. It uses the stint that covers the date if there is one. Otherwise it falls back to the latest stint that had started by then, and failing that to the earliest stint. The response also includes `bandMember.isGuest`. The raw stints are stripped before the response is sent. This is a server-only change with no schema change.
+
+## [1.07.57] - 2026-10-05
+
+### Fixed
+
+- **The Songs screen crashed the Android app on every visit.** The view-mode segmented control declared `accessibilityRole="tabbar"`, which has no counterpart in Android's native `AccessibilityRole` enum, so it threw `IllegalArgumentException` on mount. It is now `"tablist"`. `SongListScreen` also tolerates a missing `route.params` (seen after an Android low-memory process kill restores a garbled navigation state), which previously crashed on a failed destructure. `mobile/src/screens/band/SongListScreen.js`.
+
+- **The iOS build failed at `pod install`.** `AppCheckCore` (pulled in by RevenueCat / Google Sign-In) is a Swift pod depending on `GoogleUtilities` and `RecaptchaInterop`, neither of which defines a module, so CocoaPods refused to integrate it as a static library. Because `ios/` is gitignored and regenerated by `expo prebuild`, the fix is a `withModularHeaders` config plugin in `mobile/app.config.js` that inserts `use_modular_headers!` into the generated Podfile. Verified locally: `pod install` completes cleanly.
+
+- **Song attachment uploads were checked against a flat 25MB cap**, which both rejected large audio the server accepts and accepted images/documents the server rejects. Web `SongForm` and mobile now check each file against its own category limit via a new `getMaxSizeForMimeType()` in `client/src/utils/fileValidation.js` and a new mirrored `mobile/src/utils/fileValidation.js`; unrecognised types (Guitar Pro files, `application/octet-stream`) skip the pre-check and defer to the server's magic-byte detection. Mobile's scattered hardcoded 10MB/500MB limits now import the shared constants.
+
+### Added
+
+- **"Search this channel" on mobile.** A search icon in the channel header opens `SearchScreen` pre-scoped to that channel (still a removable filter chip), with the header titled `Search #channel`.
+
+- **Search results jump to the matched message on both platforms** instead of just opening the channel. Web navigates with `?msg=` (plus `?thread=` for a thread reply); `ThreadView` now reads `?msg=` too and scrolls to and highlights the reply within the thread panel. Mobile passes `highlightMessageId` / `openThreadId` to `ChannelScreen`, which highlights the message or auto-opens the thread and forwards the highlight to `ThreadScreen`. Both effects are keyed on the specific message id rather than a boolean latch, because navigating to an already-mounted `ChannelScreen` reuses the instance — a latch would swallow every search jump after the first.
+
+### Security
+
+- **The web client now ships a Content-Security-Policy**, plus `X-Content-Type-Options`, `Referrer-Policy` and `X-Frame-Options: DENY`, via `client/vercel.json`. `script-src` has no `'unsafe-inline'`, so the setlist and stage plot print popups (which inherit the opener's CSP) no longer inject an inline `window.print()` script — the opener calls `printWindow.print()` from its own context instead. This removes the `autoPrint` option from `buildSetlistHtml()`. `client/src/utils/setlistExport.js`, `client/src/components/band/StagePlotCreator.jsx`.
+- **Server refuses to start in production with a missing, short or common JWT secret.** Previously it only warned; dev/test still warn. `server/src/index.js`.
+- **Several mobile `Linking.openURL` call sites now go through `isSafeUrl`** — `LinkPreview`, gig detail and gig gallery media taps, and the website settings "View website" buttons.
+
+### Changed
+
+- **R8 minification and resource shrinking are enabled for Android release builds** (`enableMinifyInReleaseBuilds` / `enableShrinkResourcesInReleaseBuilds` in `mobile/app.config.js`), addressing Play Console's "DEX code optimisation is below our threshold" warning.
+
+### Notes
+
+- The two stale `client/src/utils/__tests__/fileValidation.test.js` failures carried since 1.07.44 are fixed — the test now asserts the real 500MB audio/video caps.
+- R8 should get a test build on the internal track first; a native module that relies on reflection without shipping its own consumer rules may need extra keep rules.
+
+## [1.07.56] - 2026-09-14
+
+### Added
+
+- **Stage plots can be exported to PDF straight from the list**, not just from inside the editor — matching the setlist list. Web adds a print icon button to each plot row (`handlePrint` now takes an explicit plot and its data instead of reading the open editor's state). Mobile adds "Export PDF" to the plot's action sheet, which opens the editor with an `autoExport` param and triggers the existing export once the canvas has measured itself, so there is still only one copy of the print-scaling logic. `client/src/components/band/StagePlotCreator.jsx`, `mobile/src/screens/band/StagePlotListScreen.js`, `mobile/src/screens/band/StagePlotEditorScreen.js`.
+
+### Fixed
+
+- **The floating "Split right" button covered the top-right header controls of every band view on desktop.** `WorkspaceView` places it at a fixed `top-2 right-2` over the content pane (lg+ only), but only `ChannelView` had a dedicated non-overlapping split button — every other view's own Print/PDF, +Add or Refresh button sat underneath it. Reserved `lg:pr-32` clearance on the headers of all 13 affected views: Stage Plots, Songs, Setlists, Calendar, Gig Archive, Contacts, Announcements, Polls, Medleys, Band Kitty, Venues, All Messages and Activity.
+
+## [1.07.55] - 2026-09-09
+
+### Fixed
+
+- **Video controls in chat now work every time on mobile.** v1.07.53's `Gesture.Native()` wrapper only worked intermittently: RNGH documents that cooperation for its own native components, not third-party views like `expo-video`'s controls. Videos now render in their own row *outside* the message's `ReanimatedSwipeable` and long-press `GestureDetector`, so no gesture arbitration is left to lose. Long-press-to-react still works on a video through a plain RN `Pressable`. Swipe-to-reply does not fire when the touch starts on the video, but still works from anywhere else on the bubble. `mobile/src/components/MessageBubble.js`; documented in CLAUDE.md so it is not "simplified" back to one render path.
+
+### Added
+
+- **Videos attached to chat messages can be downloaded.** Mobile adds a "Save Video" action to the message action sheet (shown only when the message has a video). It asks for photo-library permission, shows a "Downloading video…" toast because files can be up to 500MB, and saves via `MediaLibrary`. Web adds a top-right Download overlay on videos in `MessageList` and `ThreadView`, placed top-right so it stays clear of the native `<video controls>` bar. `mobile/src/hooks/useMessageActions.js`, `mobile/src/components/MessageActionSheet.js`.
+
+### Changed
+
+- "Save Image" on mobile now deletes its temporary cache copy once the photo is in the library, rather than letting the app's storage grow with every save.
+
+## [1.07.54] - 2026-09-06
+
+### Fixed
+
+A full-app review of the mobile client. Grouped by impact:
+
+- **Crash: tapping a "replied to a thread" item in Activity crashed the app.** `ThreadScreen` needs a full parent message object, but an activity row only carries `parentId`. `ActivityScreen` now fetches the parent via `api.getReplies()` first, showing a spinner on the tapped row and a toast if the message has been deleted. `GET /api/messages/:id/replies` now also returns `parent` (with author, attachments and reactions) for callers that only have an id. `server/src/routes/messages.js`.
+
+- **Offline edits and messages could be silently lost or duplicated** (`mobile/src/services/syncQueue.js`):
+  - `executeOperation()` returned `null` for any unhandled entity/operation pair, such as a queued song or gig `update`. `processQueue()` treated that as success and deleted the row, so the edit never reached the server. It now throws, which routes the item through the normal retry/failed path.
+  - When a create synced and its temp id was replaced, other pending queue rows for the same entity still targeted the dead temp id and failed forever. They are now repointed to the real id.
+  - Overlapping `processQueue()` runs, triggered by a flapping connection, could both pick up the same pending rows and send a mutation twice. A module-level guard prevents this.
+  - Synced messages now emit `messages:<channelId>` rather than the workspace-keyed event, so the channel screen actually hears that its queued message went through.
+
+- **Uploads failed outright if the access token expired mid-upload.** `uploadFile`, `uploadFileWithProgress` and `uploadFiles` bypass `request()`, so they never had its 401 → refresh → retry handling. Each now refreshes and retries once. Data-export downloads also gained a timeout instead of hanging indefinitely on a stalled connection. `mobile/src/services/api.js`.
+
+- **Stale data stuck on screen after the last item was deleted.** `useLocalMessages`, `useLocalSongs`, `useLocalGigs` and `useLocalMembers` only updated state when the local table was non-empty, so an empty result never cleared the UI. `mobile/src/hooks/useLocalData.js`.
+
+- **Exported stage plot PDFs printed every item clustered in one corner.** Item coordinates are stored relative to the on-screen editor canvas (around 350px wide on a phone), but the print canvas is a fixed 900×500. Export now scales coordinates by the measured `stageLayout`. `mobile/src/screens/band/StagePlotEditorScreen.js`.
+
+- **Smaller fixes across band screens:**
+  - Band Kitty balances show a minus sign when overdrawn.
+  - The Achievements "Revenue" stat shows the workspace's currency symbol instead of a hardcoded `$`. The server's achievements check now returns `currency` alongside the stats.
+  - Tapping a video, audio, YouTube or link item on a gig opens it externally; previously only images responded.
+  - A failed file in a multi-select gig media upload no longer discards the ones that already succeeded, and the gallery reloads either way.
+  - Band Members, Announcements, Contacts, Venues and Timeline no longer replace already-loaded data with a full error screen after a brief connection hiccup.
+  - Closing a poll now asks for confirmation, since it is permanent.
+  - Achievements refresh on focus like their sibling screens.
+  - The website logo and hero-image pickers check photo-library permission instead of silently doing nothing when it is denied.
+
+- **Link previews went stale when a message was edited.** If the edited text no longer contained a URL, the old card kept rendering; if the URL changed, the old card showed while the new one loaded. Both cases now clear the card. `mobile/src/components/LinkPreview.js`.
+
+- **One audio player at a time, app-wide.** Song attachments, the recordings list and the recording detail screen now pause other audio when they start playing, matching voice messages. Coordination used to be a Set private to `MessageBubble.js`, so no other player was registered with it. It now lives in `mobile/src/utils/audioPlaybackCoordinator.js`.
+
+- **HIG and accessibility:** touch targets now use `MIN_TOUCH_TARGET` instead of hardcoded sizes (including `DraggableList` drag handles), and missing VoiceOver labels and hints were added across chat, settings and band screens. Kitty rows no longer advertise a long-press action to VoiceOver on transactions where long-press does nothing.
+
+### Notes
+
+- CLAUDE.md's deferred-items list was re-verified against the tree. The ActionSheet migration list was trimmed to the screens that genuinely still need it (plus `KittyScreen`, newly found), and two new entries were filed: a ~20-screen Dynamic Type (`maxFontSizeMultiplier`) gap, and the stage plot coordinate-space mismatch between mobile and web. The PDF scaling fix above does not normalise saved coordinates, so a plot built on mobile likely still displays misplaced on web.
+
+## [1.07.53] - 2026-09-06
+
+### Fixed
+
+- **Video controls in chat on mobile rendered but ignored taps.** Every message bubble sits inside a swipe-to-reply `Swipeable` and a long-press `GestureDetector`, and those ancestor recognizers won the touch before `VideoView`'s native play/pause/scrubber overlay could see it. `VideoAttachment` is now wrapped in a `Gesture.Native()` detector so its native touches run alongside the ancestor gestures. `mobile/src/components/MessageBubble.js`.
+
+## [1.07.52] - 2026-09-05
+
+### Fixed
+
+- **With BandChat open in more than one browser tab, a reload could force a full re-login.** Refresh tokens are single-use and rotate with no grace period, but each tab kept its own `sessionStorage` copy. Whichever tab refreshed first invalidated the others' stored tokens, so their next refresh, even a plain reload, came back "revoked" and kicked the user to login. `ApiService` now broadcasts every `setTokens()` / `clearTokens()` over a `BroadcastChannel('bandchat-auth')`, and `_applyAuthBroadcast()` keeps every same-origin tab on the current token (or logs them all out together). If `BroadcastChannel` is unavailable, behaviour falls back to per-tab only. `client/src/services/api.js`, with `client/src/services/__tests__/api.crosstab.test.js`.
+
+### Notes
+
+- This is a mitigation, not the full fix. Web and mobile can still race, since there is no channel between platforms. A tab closed and reopened after other tabs have rotated the token also misses the broadcasts. Closing those gaps needs a short server-side reuse-grace window on rotation, which is a schema change. CLAUDE.md's refresh-token note was updated to match.
+
+## [1.07.51] - 2026-09-05
+
+### Fixed
+
+- **Setlists for upcoming gigs leaked onto public pages before the show.**
+  - **Public show pages** (`GET /api/public/shows/:gigId`) now return an empty `setlist` and `setlistRevealed: false` until the gig's `status` is `COMPLETED`. Title, date, venue and media are still shown, because bands use these pages to promote a show in advance. `ShowPage.jsx` shows "Setlist will be posted after the show." in the setlist's place. The explicit "complete gig" action is used as the signal rather than comparing dates, since a gig can run late or be completed the next day.
+  - **The band website data API** now returns only setlists with `performedAt <= now`, which excludes both future-dated and undated setlists.
+
+  `server/src/routes/shows.js`, `server/src/routes/website.js`, with new coverage in `server/tests/shows.test.js` and `server/tests/website.test.js`.
+
+## [1.07.50] - 2026-09-04
+
+### Fixed
+
+- **The new setlist print preview was effectively invisible.** `.modal-content` only sets `max-height`, so neither the iframe's percentage height nor its CSS `aspect-ratio` had a definite size to resolve against. The iframe collapsed to the browser's default ~300×150 box. The page is now sized with a padding-top aspect-ratio box driven by its own width (capped at 480px portrait / 720px landscape), with the iframe absolutely positioned inside it. `client/src/components/band/SetlistPrintPreviewModal.jsx`.
+
+## [1.07.49] - 2026-09-04
+
+### Added
+
+- **Setlist Print / Export now opens a live preview with adjustable text size (web).** The separate "Export PDF" and "Export Word" buttons and context-menu items in `SetlistList` and `SetlistBuilder` are replaced by a single "Print / Export" action that opens the new `SetlistPrintPreviewModal`. The modal renders the export HTML in a sandboxed iframe, with a −/+ stepper that moves the song size one point at a time from the auto-fit value, "Reset to fit page", and Print and Export Word buttons that use the chosen size.
+
+  `buildSetlistHtml()` accepts a new `fontSizeOverride`, clamped to the exported `MIN_FONT_SIZE` (13) / `MAX_FONT_SIZE` (60). The override is deliberately allowed to exceed the auto-fit ceiling: that ceiling exists to avoid a second page, and once the user can see the preview, that is their trade-off to make. The modal reads the auto-fit size from a `data-auto-font` attribute on the generated `<body>` rather than recomputing it, so `setlistExport.js` stays the only place that knows the sizing math.
+
+### Notes
+
+- The "What's new" data also gained the user-facing entries for v1.07.47 and v1.07.48.
+
+## [1.07.48] - 2026-09-03
+
+### Fixed
+
+- **Printed setlist set times now match the times shown in the app.** The PDF/Word export calculated per-set times its own way: it rounded each song up to the next minute and added no transition padding. `SetlistBuilder` uses raw durations plus the workspace's transition padding, so the two could disagree by several minutes. The export now uses the same `computeSetDuration()` helper (respecting `isFinalSet` and `transitionPaddingSecs`), and the private `getItemSecs()` is removed. Because the header range already follows the last set's end time (v1.07.45), the header changes to match. `client/src/utils/setlistExport.js`.
+
 ## [1.07.47] - 2026-08-24
 
 ### Fixed
@@ -17,7 +444,7 @@ All notable changes to BandChat are documented here.
 
 - Mobile already has an `api.onSessionExpired` callback that `AuthContext` uses to clear React auth state the moment a session dies server-side; web has no equivalent, so a session that dies internally (as opposed to via an explicit `logout()`) doesn't reliably flip `isAuthenticated` to `false` or tear down the socket that's using it. That gap didn't need fixing to stop this specific incident — the stale-refresh guard above makes it structurally impossible for a zombie refresh to destroy a good session — but it's worth adding for cleanliness and to stop a dead session's socket from retrying forever in the background.
 
-
+## [1.07.46] - 2026-08-24
 
 ### Fixed
 

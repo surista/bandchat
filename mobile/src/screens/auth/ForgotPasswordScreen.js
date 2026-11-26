@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
+  AccessibilityInfo,
   View,
   Text,
   TextInput,
@@ -22,6 +23,14 @@ export default function ForgotPasswordScreen({ navigation }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
+
+  // accessibilityLiveRegion is Android-only, so on iOS a new error was never
+  // spoken. Announce it for VoiceOver (Android already reads the live region).
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    if (error) AccessibilityInfo.announceForAccessibility(error);
+    else if (sent) AccessibilityInfo.announceForAccessibility('Password reset instructions sent. Check your email.');
+  }, [error, sent]);
 
   const handleSubmit = async () => {
     if (!email.trim()) return;
@@ -49,9 +58,12 @@ export default function ForgotPasswordScreen({ navigation }) {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         >
+          {/* Text outside the card sits on colors.sidebar (dark in every
+              theme), so it uses headerText — textPrimary is near-black in
+              light mode and was unreadable here. */}
           <View style={styles.header}>
-            <Text style={[styles.title, { color: colors.textPrimary }]} accessibilityRole="header">BandChat</Text>
-            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+            <Text style={[styles.title, { color: colors.headerText }]} accessibilityRole="header">BandChat</Text>
+            <Text style={[styles.subtitle, { color: colors.headerText, opacity: 0.75 }]}>
               Reset your password
             </Text>
           </View>
@@ -123,6 +135,7 @@ export default function ForgotPasswordScreen({ navigation }) {
                 <TouchableOpacity
                   style={styles.linkButton}
                   onPress={() => navigation.goBack()}
+                  hitSlop={{ top: 10, bottom: 10, left: 16, right: 16 }}
                   accessibilityRole="button"
                   accessibilityLabel="Back to sign in"
                 >

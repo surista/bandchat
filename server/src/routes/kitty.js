@@ -2,6 +2,7 @@ import express from 'express';
 import { authenticate, isWorkspaceMember, isWorkspaceAdmin } from '../middleware/auth.js';
 import { apiLimiter } from '../middleware/rateLimit.js';
 import prisma from '../lib/prisma.js';
+import { idsBelongToWorkspace } from '../lib/workspaceScope.js';
 import { getEffectivePlan, getPlanLimits } from '../lib/planLimits.js';
 
 const router = express.Router();
@@ -68,6 +69,13 @@ router.put('/workspace/:workspaceId', authenticate, isWorkspaceAdmin, requireKit
   try {
     const { startingBalance, balanceAsOfDate, currency } = req.body;
 
+    if (startingBalance !== undefined && (typeof startingBalance !== 'number' || !Number.isFinite(startingBalance))) {
+      return res.status(400).json({ error: 'Starting balance must be a number' });
+    }
+    if (currency !== undefined && currency !== null && (typeof currency !== 'string' || currency.length > 10)) {
+      return res.status(400).json({ error: 'Invalid currency' });
+    }
+
     const kitty = await prisma.bandKitty.upsert({
       where: { workspaceId: req.params.workspaceId },
       update: {
@@ -108,6 +116,16 @@ router.post('/workspace/:workspaceId/transactions', authenticate, apiLimiter, is
     const validTypes = ['GIG_PAY', 'FEE', 'EXPENSE', 'OTHER_INCOME'];
     if (!validTypes.includes(type)) {
       return res.status(400).json({ error: 'Invalid transaction type' });
+    }
+
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) {
+      return res.status(400).json({ error: 'Amount must be a number' });
+    }
+    if (category !== undefined && category !== null && (typeof category !== 'string' || category.length > 100)) {
+      return res.status(400).json({ error: 'Category must be 100 characters or less' });
+    }
+    if (gigId && !(await idsBelongToWorkspace('gig', [gigId], req.params.workspaceId))) {
+      return res.status(400).json({ error: 'Gig not found in this workspace' });
     }
 
     // Get or create kitty
@@ -186,6 +204,16 @@ router.put('/transactions/:transactionId', authenticate, async (req, res) => {
     // Only admins or the creator can modify this transaction
     if (membership.role !== 'ADMIN' && existing.createdById !== req.user.id) {
       return res.status(403).json({ error: 'Only admins or the creator can modify this transaction' });
+    }
+
+    if (description !== undefined && description !== null && (typeof description !== 'string' || description.length > 500)) {
+      return res.status(400).json({ error: 'Description must be 500 characters or less' });
+    }
+    if (category !== undefined && category !== null && (typeof category !== 'string' || category.length > 100)) {
+      return res.status(400).json({ error: 'Category must be 100 characters or less' });
+    }
+    if (amount !== undefined && (typeof amount !== 'number' || !Number.isFinite(amount))) {
+      return res.status(400).json({ error: 'Amount must be a number' });
     }
 
     const effectiveType = type || existing.type;

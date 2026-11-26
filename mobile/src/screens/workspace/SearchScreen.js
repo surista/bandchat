@@ -17,6 +17,7 @@ import api from '../../services/api';
 import { format, isToday, isYesterday } from 'date-fns';
 import { Ionicons } from '@expo/vector-icons';
 import { useLayout } from '../../hooks/useLayout';
+import ErrorState from '../../components/ErrorState';
 
 function formatTimestamp(dateStr) {
   const date = new Date(dateStr);
@@ -34,6 +35,8 @@ export default function SearchScreen({ navigation, route }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
+  // A failed search is not "No results found" — keep the two apart.
+  const [searchError, setSearchError] = useState(false);
   const [searched, setSearched] = useState(false);
 
   // Filters
@@ -83,23 +86,32 @@ export default function SearchScreen({ navigation, route }) {
     return () => clearTimeout(timeout);
   }, []);
 
+  // Bumped for every search (and on Clear) so a slow earlier response can't
+  // overwrite the results of a later query.
+  const searchSeqRef = useRef(0);
   const performSearch = useCallback(async (searchQuery, channelId, authorId) => {
+    const seq = ++searchSeqRef.current;
     const q = searchQuery.trim();
     if (!q) {
       setResults([]);
       setSearched(false);
+      setSearchError(false);
       return;
     }
 
     setLoading(true);
     setSearched(true);
+    setSearchError(false);
     try {
       const data = await api.searchMessages(workspaceId, q, channelId, authorId);
+      if (seq !== searchSeqRef.current) return;
       setResults(data);
     } catch (err) {
+      if (seq !== searchSeqRef.current) return;
       setResults([]);
+      setSearchError(true);
     } finally {
-      setLoading(false);
+      if (seq === searchSeqRef.current) setLoading(false);
     }
   }, [workspaceId]);
 
@@ -112,9 +124,13 @@ export default function SearchScreen({ navigation, route }) {
   }, [performSearch, selectedChannelId, selectedAuthorId]);
 
   const handleClear = useCallback(() => {
+    if (searchTimeout.current) clearTimeout(searchTimeout.current);
+    searchSeqRef.current++;
     setQuery('');
     setResults([]);
     setSearched(false);
+    setSearchError(false);
+    setLoading(false);
     inputRef.current?.focus();
   }, []);
 
@@ -142,12 +158,22 @@ export default function SearchScreen({ navigation, route }) {
       // (parentId set), ChannelScreen auto-opens the thread via openThreadId
       // and forwards highlightMessageId so ThreadScreen can scroll to/highlight
       // the specific reply within it.
-      navigation.navigate('Channel', {
+      const params = {
         channel,
         workspaceId,
         highlightMessageId: item.id,
         openThreadId: item.parentId || null,
-      });
+      };
+      // Opened from "Search this channel": return to that same Channel screen
+      // (it re-anchors on the new highlightMessageId) instead of stacking a
+      // second copy of the channel on top of Search.
+      const routes = navigation.getState()?.routes || [];
+      const below = routes[routes.length - 2];
+      if (below?.name === 'Channel' && below.params?.channel?.id === channel.id) {
+        navigation.popTo('Channel', { ...below.params, ...params });
+      } else {
+        navigation.navigate('Channel', params);
+      }
     }
   }, [channels, navigation, workspaceId]);
 
@@ -337,6 +363,13 @@ export default function SearchScreen({ navigation, route }) {
             Find messages across all channels
           </Text>
         </View>
+      ) : searchError ? (
+        <ErrorState
+          iconName="cloud-offline-outline"
+          title="Search failed"
+          message="Check your connection and try again."
+          onRetry={() => performSearch(query, selectedChannelId, selectedAuthorId)}
+        />
       ) : results.length === 0 ? (
         <View style={styles.centerContainer}>
           <Text style={[styles.emptyText, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>

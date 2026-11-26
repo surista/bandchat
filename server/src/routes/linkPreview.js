@@ -1,5 +1,6 @@
 import express from 'express';
 import dns from 'node:dns/promises';
+import net from 'node:net';
 import { rateLimit } from 'express-rate-limit';
 import { fetch as undiciFetch, Agent } from 'undici';
 import { authenticate } from '../middleware/auth.js';
@@ -9,17 +10,37 @@ const router = express.Router();
 /**
  * Check if an IP address is private/reserved (IPv4 and IPv6).
  */
+// Range checks rather than string prefixes: the old regexes missed
+// IPv4-mapped IPv6 (::ffff:127.0.0.1 -- an AAAA record pointing there sailed
+// through), the unspecified address, CGNAT, and most of fc00::/7.
+const blockedRanges = new net.BlockList();
+for (const [prefix, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16],
+  ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
+]) blockedRanges.addSubnet(prefix, bits, 'ipv4');
+for (const [prefix, bits] of [
+  ['::', 128], ['::1', 128], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+]) blockedRanges.addSubnet(prefix, bits, 'ipv6');
+
 function isPrivateIP(ip) {
-  if (/^127\./.test(ip)) return true;
-  if (/^10\./.test(ip)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
-  if (/^192\.168\./.test(ip)) return true;
-  if (/^169\.254\./.test(ip)) return true;
-  if (ip === '0.0.0.0') return true;
-  if (ip === '::1') return true;
-  if (/^fc00/i.test(ip) || /^fd/i.test(ip)) return true;
-  if (/^fe[89ab][0-9a-f]:/i.test(ip)) return true; // IPv6 link-local fe80::/10
-  return false;
+  const family = net.isIP(ip);
+  if (family === 4) return blockedRanges.check(ip, 'ipv4');
+  if (family === 6) {
+    // Unwrap IPv4-mapped addresses (::ffff:a.b.c.d or ::ffff:hhhh:hhhh) and
+    // judge the embedded IPv4 address.
+    const mapped = ip.toLowerCase().match(/^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/);
+    if (mapped) {
+      const v4 = mapped[1] || (() => {
+        const hi = parseInt(mapped[2], 16);
+        const lo = parseInt(mapped[3], 16);
+        return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+      })();
+      return blockedRanges.check(v4, 'ipv4');
+    }
+    return blockedRanges.check(ip, 'ipv6');
+  }
+  return true; // not an IP at all -- refuse
 }
 
 /**

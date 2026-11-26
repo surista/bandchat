@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { format } from 'date-fns';
+import { isMultiDay } from '../../utils/gigDates';
 
 /**
  * Public-facing show page for a single gig the band has explicitly made
@@ -79,7 +80,7 @@ function ShowPage() {
     try {
       const d = new Date(show.date);
       const e = show.endDate ? new Date(show.endDate) : null;
-      const sameDay = !e || format(d, 'yyyy-MM-dd') === format(e, 'yyyy-MM-dd');
+      const sameDay = !e || !isMultiDay(d, e);
       return sameDay ? format(d, 'EEEE, d MMMM yyyy') : `${format(d, 'd MMM')} – ${format(e, 'd MMM yyyy')}`;
     } catch {
       return show.date;
@@ -92,7 +93,7 @@ function ShowPage() {
 
   return (
     <div className="min-h-screen bg-[var(--color-bg-primary)] text-[var(--color-text-primary)]">
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
+      <main id="main-content" tabIndex={-1} className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
         {/* Header */}
         <header className="mb-8">
           <p className="text-sm uppercase tracking-wider text-[var(--color-text-muted)] mb-2">

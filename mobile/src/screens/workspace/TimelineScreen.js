@@ -18,6 +18,7 @@ import { useSocket } from '../../context/SocketContext';
 import api from '../../services/api';
 import { format, isToday, isYesterday } from 'date-fns';
 import { useLayout } from '../../hooks/useLayout';
+import ErrorState from '../../components/ErrorState';
 
 function formatMessageDate(date) {
   const d = new Date(date);
@@ -34,6 +35,7 @@ export default function TimelineScreen({ navigation, route }) {
   const { socket } = useSocket();
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -45,12 +47,11 @@ export default function TimelineScreen({ navigation, route }) {
   }, [messages]);
 
   useEffect(() => {
-    navigation.setOptions({
-      title: 'All Messages',
-      headerStyle: { backgroundColor: colors.bgPrimary },
-      headerTintColor: colors.textPrimary,
-    });
-  }, [navigation, colors]);
+    // Title only — the stack's themed header applies. Overriding it with
+    // bgPrimary/textPrimary put a white large title and white status-bar
+    // icons on a white header in light mode.
+    navigation.setOptions({ title: 'All Messages' });
+  }, [navigation]);
 
   const loadTimeline = useCallback(async (cursor = null, isRefresh = false) => {
     try {
@@ -63,8 +64,11 @@ export default function TimelineScreen({ navigation, route }) {
       }
       setHasMore(data?.hasMore || false);
       setNextCursor(data?.nextCursor || null);
+      setLoadError(false);
     } catch (err) {
       console.error('Failed to load timeline:', err);
+      // Only matters when there's nothing on screen — see the render below.
+      setLoadError(true);
     } finally {
       setLoading(false);
       setLoadingMore(false);
@@ -141,6 +145,9 @@ export default function TimelineScreen({ navigation, route }) {
         isDM: msg.channel.isDirect,
       },
       workspaceId,
+      // Jump to this message (ChannelScreen forwards it to the thread for a
+      // reply) instead of landing at the bottom of the channel.
+      highlightMessageId: msg.id,
       ...(msg.parentId && { openThreadId: msg.parentId }),
     });
   }, [navigation, workspaceId]);
@@ -244,6 +251,21 @@ export default function TimelineScreen({ navigation, route }) {
     return (
       <View style={[styles.loadingContainer, { backgroundColor: colors.bgPrimary }]}>
         <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
+  // A failed load with nothing to show is an error, not "No messages yet".
+  // (With messages already on screen a failed refresh just keeps them.)
+  if (loadError && messages.length === 0) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.bgPrimary }]}>
+        <ErrorState
+          iconName="cloud-offline-outline"
+          title="Couldn't load messages"
+          message="Check your connection and try again."
+          onRetry={() => { setLoading(true); loadTimeline(null, true); }}
+        />
       </View>
     );
   }

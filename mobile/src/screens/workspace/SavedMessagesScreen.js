@@ -32,12 +32,11 @@ export default function SavedMessagesScreen({ navigation, route }) {
   const [loadError, setLoadError] = useState(null);
 
   useEffect(() => {
-    navigation.setOptions({
-      title: 'Saved Messages',
-      headerStyle: { backgroundColor: colors.bgPrimary },
-      headerTintColor: colors.textPrimary,
-    });
-  }, [navigation, colors]);
+    // Title only — the stack's themed header applies. Overriding it with
+    // bgPrimary/textPrimary put a white large title and white status-bar
+    // icons on a white header in light mode.
+    navigation.setOptions({ title: 'Saved Messages' });
+  }, [navigation]);
 
   const loadSaved = useCallback(async () => {
     setLoadError(null);

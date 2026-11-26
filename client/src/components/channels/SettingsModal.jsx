@@ -4,7 +4,7 @@
  * Contains profile, workspace, theme, members, band members, import, what's new, and support tabs.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -18,6 +18,7 @@ import { CURRENCIES } from '../../utils/currencies';
 import BandMemberForm from '../band/BandMembers/BandMemberForm';
 import Skeleton from '../common/Skeleton';
 import ConfirmDialog from '../common/ConfirmDialog';
+import { useEscapeToClose, useDialogFocus } from '../../hooks/useModalStack';
 import SlackImportWizard from '../workspaces/SlackImportWizard';
 import WebsiteTab from './WebsiteTab';
 import WhatsNewModal from '../common/WhatsNewModal';
@@ -133,15 +134,16 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
     }
   }, [isOpen, user?.displayName, user?.avatarUrl, user?.bio]);
 
-  // ESC key to close
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleEsc = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [isOpen, onClose]);
+  // ESC key to close — through the shared overlay stack, so Escape on a
+  // ConfirmDialog/Modal opened from inside Settings closes only that dialog
+  // instead of taking Settings (and any unsaved edits) down with it.
+  useEscapeToClose(isOpen, onClose);
+  // Move focus into the dialog on open; restore it to the trigger on close.
+  const dialogContentRef = useRef(null);
+  useDialogFocus(isOpen, dialogContentRef);
+  // Backdrop closes only when the press both starts and ends on it (a text
+  // selection drag released over the backdrop must not discard the form).
+  const pressStartedOnBackdrop = useRef(false);
 
   // Clear error/success messages when switching tabs
   useEffect(() => {
@@ -240,13 +242,26 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
   return (
     <>
       {createPortal(
-        <div className="modal-backdrop !items-start !pt-12" role="dialog" aria-modal="true" aria-label="Settings" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-          <div className="modal-content max-w-3xl max-h-modal flex flex-col">
+        <div
+          className="modal-backdrop !items-start !pt-12"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Settings"
+          onMouseDown={(e) => { pressStartedOnBackdrop.current = e.target === e.currentTarget; }}
+          onClick={(e) => {
+            const startedHere = pressStartedOnBackdrop.current;
+            pressStartedOnBackdrop.current = false;
+            if (startedHere && e.target === e.currentTarget) onClose();
+          }}
+        >
+          <div ref={dialogContentRef} tabIndex={-1} className="modal-content max-w-3xl max-h-modal flex flex-col outline-none">
             <div className="modal-header">
               <h3>Settings</h3>
               <button
+                type="button"
                 onClick={onClose}
-                className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] text-2xl leading-none"
+                aria-label="Close settings"
+                className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] text-2xl leading-none min-w-[44px] min-h-[44px] -my-2 -mr-2 flex items-center justify-center rounded-lg"
               >
                 &times;
               </button>
@@ -255,7 +270,7 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
             {/* Tabs */}
             <div className="border-b border-[var(--color-modal-border)]" role="tablist">
               {/* Row 1: Personal settings + general */}
-              <div className="flex justify-center overflow-x-auto scrollbar-hide">
+              <div className="flex justify-start sm:justify-center overflow-x-auto scrollbar-hide">
                 {[
                   ['profile', 'Profile'],
                   ['workspace', 'Workspace'],
@@ -282,7 +297,7 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
               </div>
               {/* Row 2: Admin-only tabs */}
               {isAdmin && (
-                <div className="flex justify-center overflow-x-auto scrollbar-hide">
+                <div className="flex justify-start sm:justify-center overflow-x-auto scrollbar-hide">
                   {[
                     ['members', 'Members'],
                     ['bandmembers', 'Band'],

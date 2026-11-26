@@ -2,6 +2,20 @@ jest.mock('react-native', () => ({
   useColorScheme: jest.fn(() => 'dark'),
   Appearance: { getColorScheme: jest.fn(() => 'dark') },
 }));
+// ThemeContext imports services/storage, which loads expo-secure-store — an
+// untransformed ESM native module that can't be required under Jest.
+jest.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'afterFirstUnlockThisDeviceOnly',
+  getItemAsync: jest.fn(),
+  setItemAsync: jest.fn(),
+  deleteItemAsync: jest.fn(),
+}));
+// ...and services/userPreferences, which pulls in the whole API client
+// (expo-constants etc.). These tests only inspect the theme definitions.
+jest.mock('../../services/userPreferences', () => ({
+  __esModule: true,
+  default: { get: jest.fn(), set: jest.fn(), subscribe: jest.fn(() => () => {}) },
+}));
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(() => null),
   setItem: jest.fn(),

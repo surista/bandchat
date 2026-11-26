@@ -82,6 +82,18 @@ export function AuthProvider({ children }) {
     initAuth();
   }, []);
 
+  // Session cleared underneath us — most importantly by ANOTHER tab logging
+  // out (api.js applies the cross-tab 'clear' broadcast to its tokens, but
+  // nothing told React, so this tab kept showing the workspace with a live
+  // socket). Dropping the user unmounts the private routes and lets
+  // SocketContext tear the socket down.
+  useEffect(() => {
+    return api.onAuthCleared(() => {
+      clearPreviewCache();
+      setUser(null);
+    });
+  }, []);
+
   const signup = useCallback(async (email, password, displayName, turnstileToken) => {
     const data = await api.signup(email, password, displayName, turnstileToken);
     setUser(data.user);

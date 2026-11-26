@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -54,12 +54,19 @@ export default function StagePlotListScreen({ navigation, route }) {
     return unsub;
   }, [navigation, loadPlots]);
 
+  // Guards the FAB / empty-state button against a double tap creating two
+  // "Untitled Stage Plot" records.
+  const creatingRef = useRef(false);
   const handleCreate = useCallback(async () => {
+    if (creatingRef.current) return;
+    creatingRef.current = true;
     try {
       const plot = await api.createStagePlot(workspaceId, { title: 'Untitled Stage Plot' });
       navigation.navigate('StagePlotEditor', { plotId: plot.id, workspaceId });
     } catch (err) {
       Alert.alert('Error', err.message || 'Failed to create stage plot');
+    } finally {
+      creatingRef.current = false;
     }
   }, [workspaceId, navigation]);
 

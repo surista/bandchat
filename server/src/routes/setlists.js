@@ -5,6 +5,7 @@ import prisma, { USER_SELECT_BRIEF } from '../lib/prisma.js';
 import { getPlanLimits } from '../lib/planLimits.js';
 import { triggerWebsiteSync } from '../services/websiteDeployment.js';
 import { logAudit } from '../lib/audit.js';
+import { idsBelongToWorkspace } from '../lib/workspaceScope.js';
 import { checkText, TEXT_LIMITS } from '../lib/validators.js';
 
 const router = express.Router();
@@ -1183,6 +1184,10 @@ router.put('/:setlistId/performers', authenticate, async (req, res) => {
 
     if (!member) {
       return res.status(403).json({ error: 'Not a workspace member' });
+    }
+
+    if (bandMemberIds.length > 100 || !(await idsBelongToWorkspace('bandMember', bandMemberIds, setlist.workspaceId))) {
+      return res.status(400).json({ error: 'One or more band members not found in this workspace' });
     }
 
     // Delete existing performers and create new ones

@@ -433,7 +433,8 @@ function MedleyForm({ medley, songs, onSave, onClose }) {
                           type="button"
                           onClick={() => handleMoveSong(index, -1)}
                           disabled={index === 0}
-                          className="p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-30"
+                          className="p-1 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-30"
+                          aria-label={`Move ${song.title} up`}
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
@@ -443,7 +444,8 @@ function MedleyForm({ medley, songs, onSave, onClose }) {
                           type="button"
                           onClick={() => handleMoveSong(index, 1)}
                           disabled={index === selectedSongs.length - 1}
-                          className="p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-30"
+                          className="p-1 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-30"
+                          aria-label={`Move ${song.title} down`}
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
@@ -452,7 +454,8 @@ function MedleyForm({ medley, songs, onSave, onClose }) {
                         <button
                           type="button"
                           onClick={() => handleRemoveSong(song.id)}
-                          className="p-1 text-[var(--color-text-muted)] hover:text-red-400"
+                          className="p-1 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-[var(--color-text-muted)] hover:text-red-400"
+                          aria-label={`Remove ${song.title} from medley`}
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />

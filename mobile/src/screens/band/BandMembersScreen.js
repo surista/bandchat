@@ -28,6 +28,7 @@ import { SkeletonList } from '../../components/SkeletonLoader';
 import getInitial from '../../utils/getInitial';
 import api from '../../services/api';
 import { useLayout } from '../../hooks/useLayout';
+import useModalDiscardGuard from '../../hooks/useModalDiscardGuard';
 
 const INSTRUMENT_OPTIONS = [
   'Guitar', 'Bass', 'Drums', 'Vocals', 'Keys',
@@ -101,6 +102,7 @@ export default function BandMembersScreen({ navigation, route }) {
   const [isGuest, setIsGuest] = useState(false);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const requestCloseForm = useModalDiscardGuard(showModal, [name, selectedInstruments, isGuest, notes], () => setShowModal(false));
 
   // Action sheet
   const [selectedMember, setSelectedMember] = useState(null);
@@ -356,6 +358,7 @@ export default function BandMembersScreen({ navigation, route }) {
     );
   }
 
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer]} edges={['bottom']}>
       {Platform.OS !== 'ios' && (
@@ -424,10 +427,10 @@ export default function BandMembersScreen({ navigation, route }) {
       />
 
       {/* Create/Edit Modal */}
-      <Modal visible={showModal} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowModal(false)}>
+      <Modal visible={showModal} transparent animationType="fade" statusBarTranslucent onRequestClose={requestCloseForm}>
         <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
           <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]} accessibilityViewIsModal>
-            <ScrollView showsVerticalScrollIndicator={false} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
               <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
                 {editingMember ? 'Edit Member' : 'Add Member'}
               </Text>

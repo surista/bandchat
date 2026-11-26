@@ -180,10 +180,24 @@ router.post('/execute', authenticate, importLimiter, async (req, res) => {
     } = options || {};
 
     // userMapping: { displayName: bandchatUserId | null }
+    // A mapping target becomes a MEMBER of the new workspace and the author
+    // of imported messages, with no consent step -- so it may only name people
+    // the importer already shares a workspace with. Unchecked, this let the
+    // caller enrol (and post as) any user id on the platform.
+    const myWorkspaces = await prisma.workspaceMember.findMany({
+      where: { userId },
+      select: { workspaceId: true },
+    });
+    const coworkers = await prisma.workspaceMember.findMany({
+      where: { workspaceId: { in: myWorkspaces.map((m) => m.workspaceId) } },
+      select: { userId: true },
+    });
+    const allowedUserIds = new Set([userId, ...coworkers.map((m) => m.userId)]);
+
     const nameToUserId = new Map();
-    if (userMapping) {
+    if (userMapping && typeof userMapping === 'object') {
       for (const [name, bcUserId] of Object.entries(userMapping)) {
-        if (bcUserId) nameToUserId.set(name, bcUserId);
+        if (typeof bcUserId === 'string' && allowedUserIds.has(bcUserId)) nameToUserId.set(name, bcUserId);
       }
     }
 
@@ -245,7 +259,7 @@ router.post('/execute', authenticate, importLimiter, async (req, res) => {
             data: {
               userId: bcUserId,
               workspaceId: workspace.id,
-              role: member.role || 'MEMBER',
+              role: member.role === 'ADMIN' ? 'ADMIN' : 'MEMBER',
               joinedAt: preserveTimestamps && member.joinedAt ? new Date(member.joinedAt) : new Date(),
             }
           });

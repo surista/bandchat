@@ -101,6 +101,9 @@ export default function MessageInput({ onSend, onSendVoice, onTyping, editingMes
       if (durationIntervalRef.current) clearInterval(durationIntervalRef.current);
       if (recordingRef.current) {
         recordingRef.current.stopAndUnloadAsync().catch(() => {});
+        // Leaving mid-recording must also hand the audio session back, or
+        // later playback stays quiet on the earpiece.
+        Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true }).catch(() => {});
       }
     };
   }, []);
@@ -278,7 +281,13 @@ export default function MessageInput({ onSend, onSendVoice, onTyping, editingMes
     selectionFeedback();
 
     if (editingMessage) {
-      if (trimmed && onSendEdit) onSendEdit(editingMessage.id, trimmed);
+      if (trimmed && onSendEdit) {
+        // A failed save resolves false: restore the text (unless the user
+        // has already started typing something else).
+        Promise.resolve(onSendEdit(editingMessage.id, trimmed)).then((ok) => {
+          if (ok === false) setText(prev => prev || trimmed);
+        }).catch(() => {});
+      }
     } else {
       // Send with first attachment for backward compat, or all attachments
       onSend(trimmed, attachments.length === 1 ? attachments[0] : attachments.length > 0 ? attachments : null);
@@ -493,7 +502,20 @@ export default function MessageInput({ onSend, onSendVoice, onTyping, editingMes
       const permission = await Audio.requestPermissionsAsync();
       if (!permission.granted) {
         errorNotification();
-        toast.error('Microphone access is required to record voice messages.');
+        if (permission.canAskAgain === false) {
+          // Permanently denied — the OS won't show its prompt again, so a
+          // toast alone left no way forward. Same recovery as takePhoto.
+          Alert.alert(
+            'Permission required',
+            'Microphone access is needed to record voice messages.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Open Settings', onPress: () => Linking.openSettings() },
+            ]
+          );
+        } else {
+          toast.error('Microphone access is required to record voice messages.');
+        }
         return;
       }
 
@@ -566,8 +588,10 @@ export default function MessageInput({ onSend, onSendVoice, onTyping, editingMes
         }]);
       }
     } catch (err) {
+      recordingRef.current = null;
       setIsRecording(false);
       setRecordingDuration(0);
+      Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true }).catch(() => {});
     }
   }, [onSendVoice, onSend]);
 
@@ -597,8 +621,10 @@ export default function MessageInput({ onSend, onSendVoice, onTyping, editingMes
         playsInSilentModeIOS: true,
       });
     } catch (err) {
+      recordingRef.current = null;
       setIsRecording(false);
       setRecordingDuration(0);
+      Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true }).catch(() => {});
     }
   }, []);
   cancelRecordingRef.current = cancelRecording;
@@ -680,7 +706,22 @@ export default function MessageInput({ onSend, onSendVoice, onTyping, editingMes
         <View style={styles.attachmentPreviewRow}>
           {attachments.map((att, i) => (
             <View key={i} style={styles.attachmentPreviewItem}>
-              <Image source={{ uri: att.uri }} style={styles.attachmentThumb} accessibilityLabel={`Attachment ${i + 1}`} />
+              {(att.isVideo || att.mimeType?.startsWith('image/')) ? (
+                <Image source={{ uri: att.uri }} style={styles.attachmentThumb} accessibilityLabel={`Attachment ${i + 1}`} />
+              ) : (
+                // Documents and audio have no image to show — <Image> rendered
+                // a blank tile. Icon + filename instead.
+                <View
+                  style={[styles.attachmentThumb, styles.attachmentFileTile, { backgroundColor: colors.bgTertiary, borderColor: colors.border }]}
+                  accessible
+                  accessibilityLabel={`Attachment ${i + 1}: ${att.filename || 'file'}`}
+                >
+                  <Ionicons name={att.isAudio ? 'musical-notes-outline' : 'document-outline'} size={22} color={colors.textSecondary} />
+                  <Text style={[styles.attachmentFileName, { color: colors.textSecondary }]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.2}>
+                    {att.filename || 'File'}
+                  </Text>
+                </View>
+              )}
               {att.isVideo && (
                 <View style={styles.videoIndicator}>
                   <Ionicons name="play" size={10} color="#ffffff" />
@@ -1021,6 +1062,13 @@ const styles = StyleSheet.create({
     height: 64,
     borderRadius: 8,
   },
+  attachmentFileTile: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  attachmentFileName: { fontSize: 9, marginTop: 2, maxWidth: 56 },
   videoIndicator: {
     position: 'absolute',
     top: 22,

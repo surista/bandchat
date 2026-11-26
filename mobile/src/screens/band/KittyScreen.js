@@ -29,6 +29,7 @@ import formatDate from '../../utils/formatDate';
 import api from '../../services/api';
 import { useLayout } from '../../hooks/useLayout';
 import getCurrencySymbol, { CURRENCIES } from '../../utils/getCurrencySymbol';
+import { parseAmount } from '../../utils/parseAmount';
 
 const TRANSACTION_TYPES = [
   { key: 'GIG_PAY', label: 'Gig Pay', icon: 'cash-outline', positive: true },
@@ -240,7 +241,7 @@ export default function KittyScreen({ navigation, route }) {
   }, [kitty?.transactions, kitty?.startingBalance]);
 
   const handleSaveTransaction = useCallback(async () => {
-    const amount = parseFloat(txAmount);
+    const amount = parseAmount(txAmount);
     if (!amount || amount <= 0) {
       Alert.alert('Required', 'Enter a valid amount');
       return;
@@ -269,11 +270,17 @@ export default function KittyScreen({ navigation, route }) {
   }, [txType, txAmount, txDescription, txCategory, editingTx, workspaceId, resetForm, loadData]);
 
   const handleSaveSettings = useCallback(async () => {
+    // Blank means zero; anything else must parse fully (see parseAmount).
+    const startingBalance = String(settingsBalance ?? '').trim() ? parseAmount(settingsBalance) : 0;
+    if (isNaN(startingBalance)) {
+      Alert.alert('Invalid amount', 'Enter the starting balance as a number, e.g. 150.00');
+      return;
+    }
     setSavingSettings(true);
     try {
       await api.updateKittySettings(workspaceId, {
         currency: settingsCurrency,
-        startingBalance: parseFloat(settingsBalance) || 0,
+        startingBalance,
       });
       setShowSettings(false);
       loadData();
@@ -395,7 +402,7 @@ export default function KittyScreen({ navigation, route }) {
         behavior="padding"
         keyboardVerticalOffset={headerHeight}
       >
-        <ScrollView contentContainerStyle={[styles.formContent, isTablet && { maxWidth: contentMaxWidth, alignSelf: 'center', width: '100%' }]} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+        <ScrollView contentContainerStyle={[styles.formContent, { paddingBottom: insets.bottom + 40 }, isTablet && { maxWidth: contentMaxWidth, alignSelf: 'center', width: '100%' }]} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
           <Text style={[styles.formTitle, { color: colors.textPrimary }]}>
             {editingTx ? 'Edit Transaction' : 'New Transaction'}
           </Text>
@@ -476,8 +483,8 @@ export default function KittyScreen({ navigation, route }) {
 
         {/* Type Picker */}
         <Modal visible={showTypePicker} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowTypePicker(false)}>
-          <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowTypePicker(false)} accessibilityRole="button" accessibilityLabel="Close type picker">
-            <View style={[styles.pickerContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal>
+          <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowTypePicker(false)} accessible={false} accessibilityRole="button" accessibilityLabel="Close type picker">
+            <View style={[styles.pickerContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => setShowTypePicker(false)}>
               <Text style={[styles.pickerTitle, { color: colors.textPrimary }]} accessibilityRole="header">Transaction Type</Text>
               {TRANSACTION_TYPES.map(t => (
                 <PressableRow
@@ -498,8 +505,8 @@ export default function KittyScreen({ navigation, route }) {
 
         {/* Category Picker */}
         <Modal visible={showCategoryPicker} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowCategoryPicker(false)}>
-          <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowCategoryPicker(false)} accessibilityRole="button" accessibilityLabel="Close category picker">
-            <View style={[styles.pickerContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal>
+          <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowCategoryPicker(false)} accessible={false} accessibilityRole="button" accessibilityLabel="Close category picker">
+            <View style={[styles.pickerContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => setShowCategoryPicker(false)}>
               <Text style={[styles.pickerTitle, { color: colors.textPrimary }]} accessibilityRole="header">Expense Category</Text>
               {EXPENSE_CATEGORIES.map(c => (
                 <PressableRow
@@ -604,17 +611,24 @@ export default function KittyScreen({ navigation, route }) {
 
       {/* Settings Modal */}
       <Modal visible={showSettings} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowSettings(false)}>
-        <View style={styles.settingsOverlay}>
+        {/* Lift the centred card above the keyboard — Android no longer
+            resizes the window for it, so the Starting Balance field and the
+            Save button ended up underneath. Modal root, so no header offset. */}
+        <KeyboardAvoidingView style={styles.settingsOverlay} behavior="padding">
           <View style={[styles.settingsContent, { backgroundColor: colors.modalBg }]} accessibilityViewIsModal>
             <Text style={[styles.settingsTitle, { color: colors.textPrimary }]}>Kitty Settings</Text>
             <Text style={[styles.label, { color: colors.textSecondary }]}>Currency</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
-              <View style={{ flexDirection: 'row', gap: 6 }}>
+            {/* hitSlop never reaches past the parent's bounds, so the row is
+                padded to make room for it and the scroller's margins are
+                pulled in by the same amount — the chips don't move. */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.currencyScroll} keyboardShouldPersistTaps="handled">
+              <View style={styles.currencyRow}>
                 {CURRENCIES.map(c => (
                   <TouchableOpacity
                     key={c.code}
                     style={[styles.currencyChip, { backgroundColor: settingsCurrency === c.code ? colors.primary : colors.bgTertiary }]}
                     onPress={() => setSettingsCurrency(c.code)}
+                    hitSlop={CURRENCY_CHIP_HIT_SLOP}
                     accessibilityRole="button"
                     accessibilityLabel={`${c.code}${settingsCurrency === c.code ? ', selected' : ''}`}
                   >
@@ -644,11 +658,16 @@ export default function KittyScreen({ navigation, route }) {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
 }
+
+// The currency chips are ~35pt tall; this much invisible slop above and
+// below brings the tappable height up to the platform minimum.
+const CURRENCY_CHIP_SLOP = 8;
+const CURRENCY_CHIP_HIT_SLOP = { top: CURRENCY_CHIP_SLOP, bottom: CURRENCY_CHIP_SLOP };
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
@@ -701,6 +720,8 @@ const styles = StyleSheet.create({
   settingsOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: 24 },
   settingsContent: { borderRadius: 12, padding: 24 },
   settingsTitle: { fontSize: 20, fontWeight: '700', marginBottom: 16 },
+  currencyScroll: { marginTop: -CURRENCY_CHIP_SLOP, marginBottom: 12 - CURRENCY_CHIP_SLOP },
+  currencyRow: { flexDirection: 'row', gap: 6, paddingVertical: CURRENCY_CHIP_SLOP },
   currencyChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
   currencyChipText: { fontSize: 14, fontWeight: '600' },
 });

@@ -17,7 +17,7 @@ import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
-import { useTheme, themes } from '../../context/ThemeContext';
+import { useTheme, themes, primaryTextFor } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import Constants from 'expo-constants';
 import api from '../../services/api';
@@ -136,7 +136,7 @@ export default function WorkspaceListScreen({ navigation, route }) {
       <View style={styles.workspaceRight}>
         {item.unreadCount > 0 && (
           <View style={[styles.unreadBadge, { backgroundColor: wsTheme.primary }]}>
-            <Text style={styles.unreadBadgeText}>
+            <Text style={[styles.unreadBadgeText, { color: primaryTextFor(wsTheme.primary) }]}>
               {item.unreadCount > 99 ? '99+' : item.unreadCount}
             </Text>
           </View>
@@ -204,8 +204,11 @@ export default function WorkspaceListScreen({ navigation, route }) {
       {/* Header */}
       <View style={[styles.header, { backgroundColor: colors.sidebar }]}>
         <View>
-          <Text style={styles.headerTitle} accessibilityRole="header">BandChat</Text>
-          <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
+          <Text style={[styles.headerTitle, { color: colors.headerText }]} accessibilityRole="header">BandChat</Text>
+          {/* headerText (dimmed), not textSecondary: this sits on the sidebar
+              colour, not the page background, so the page's secondary text
+              colour has no guaranteed contrast here. */}
+          <Text style={[styles.headerSubtitle, { color: colors.headerText, opacity: 0.75 }]}>
             {user?.displayName}
           </Text>
         </View>
@@ -220,7 +223,7 @@ export default function WorkspaceListScreen({ navigation, route }) {
           accessibilityRole="button"
           accessibilityLabel="Sign out"
         >
-          <Text style={[styles.signOut, { color: colors.textSecondary }]}>Sign out</Text>
+          <Text style={[styles.signOut, { color: colors.headerText, opacity: 0.75 }]}>Sign out</Text>
         </TouchableOpacity>
       </View>
 

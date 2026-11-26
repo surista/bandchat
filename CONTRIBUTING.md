@@ -18,9 +18,10 @@ Thank you for your interest in contributing to BandChat! This document provides 
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 20+ (the server's `engines` field requires `>=20`)
 - PostgreSQL 14+
-- npm or yarn
+- npm
+- (Mobile, optional) Expo CLI + EAS CLI, Xcode / Android SDK for local store builds
 
 ### Getting Started
 
@@ -39,6 +40,9 @@ Thank you for your interest in contributing to BandChat! This document provides 
    # Client
    cp client/.env.example client/.env
    # Edit client/.env if using non-default API URL
+
+   # Mobile (optional) — create mobile/.env with EXPO_PUBLIC_API_URL,
+   # EXPO_PUBLIC_SOCKET_URL, GOOGLE_CLIENT_ID, GOOGLE_IOS_CLIENT_ID (see README)
    ```
 
 3. **Install dependencies**
@@ -48,6 +52,12 @@ Thank you for your interest in contributing to BandChat! This document provides 
 
    # Client
    cd ../client && npm install
+
+   # Mobile (optional)
+   cd ../mobile && npm install
+
+   # Repo root — installs the husky pre-commit hook (lint-staged)
+   cd .. && npm install
    ```
 
 4. **Set up the database**
@@ -63,6 +73,9 @@ Thank you for your interest in contributing to BandChat! This document provides 
 
    # Terminal 2 - Client
    cd client && npm run dev
+
+   # Terminal 3 - Mobile (optional)
+   cd mobile && npx expo start
    ```
 
 6. **Access the app**
@@ -75,13 +88,16 @@ Some features require additional configuration:
 
 | Feature | Required Config |
 |---------|-----------------|
-| Google Sign-In | `GOOGLE_CLIENT_ID` |
-| Image Uploads | Cloudinary credentials |
+| Google Sign-In | `GOOGLE_CLIENT_ID` (server) + `VITE_GOOGLE_CLIENT_ID` (client) |
+| File Uploads | Cloudflare R2 credentials (`R2_*`) — Cloudinary vars are legacy, only for old URLs |
 | Push Notifications | VAPID keys |
-| Email | Resend API key |
+| Email | `RESEND_API_KEY` (+ `RESEND_DOMAIN`) |
+| Signup CAPTCHA | `TURNSTILE_SECRET_KEY` (server) + `VITE_TURNSTILE_SITE_KEY` / `EXPO_PUBLIC_TURNSTILE_SITE_KEY` — skipped when unset |
+| Subscriptions | `REVENUECAT_*` (server) + `EXPO_PUBLIC_REVENUECAT_IOS` / `_ANDROID` (mobile) |
+| Band Website deploys | `GITHUB_TOKEN`, `VERCEL_TOKEN`, `VERCEL_TEAM_ID` |
 | Song Metadata | YouTube API key |
 
-See `server/.env.example` for all options.
+See `server/.env.example`, `client/.env.example`, and the README's Environment Variables section for all options.
 
 ---
 
@@ -101,15 +117,28 @@ bandchat/
 │   │   │   ├── threads/    # Thread view
 │   │   │   └── workspaces/ # Workspace management
 │   │   ├── context/        # React Context providers
-│   │   ├── services/       # API client & utilities
-│   │   └── styles/         # CSS files
-│   └── styles/             # Global CSS
+│   │   ├── data/           # releaseNotes.js (What's New dialog)
+│   │   ├── hooks/          # Custom hooks
+│   │   ├── services/       # API client, storage wrapper, push, preferences sync
+│   │   └── utils/          # Formatting, setlist export, emoji frequency, etc.
+│   ├── scripts/            # bump-version.js
+│   └── styles/             # Tailwind + global CSS
+│
+├── mobile/                 # Expo / React Native app
+│   └── src/
+│       ├── screens/        # Screens by feature
+│       ├── components/     # Shared components (ActionSheet, MessageBubble, ...)
+│       ├── context/        # Auth, Socket, Theme, Toast
+│       ├── data/           # releaseNotes.js (must mirror client's)
+│       ├── hooks/          # useDiscardChangesGuard, useLayout, ...
+│       ├── services/       # ApiService, storage
+│       └── utils/          # haptics, touchTarget, audio coordinator, ...
 │
 ├── server/                 # Express backend
 │   ├── prisma/
 │   │   └── schema.prisma   # Database schema
 │   └── src/
-│       ├── lib/            # Prisma client
+│       ├── lib/            # Prisma client, storage (R2), validators, apiError, turnstile, ...
 │       ├── middleware/     # Auth & rate limiting
 │       ├── routes/         # API endpoints
 │       ├── services/       # External API integrations
@@ -171,7 +200,7 @@ function MyComponent({ prop1, prop2 }) {
 ### CSS/Tailwind
 
 - Use Tailwind utility classes for styling
-- Create custom classes in `styles/main.css` for reusable patterns
+- Create custom classes in `client/styles/main.css` for reusable patterns
 - Use CSS variables for theme colors (defined in `main.css`)
 - Mobile-first: use responsive prefixes (`sm:`, `md:`, `lg:`)
 
@@ -188,6 +217,8 @@ function MyComponent({ prop1, prop2 }) {
 ```
 
 ### API Routes
+
+New routes should prefer `ApiError` + `asyncHandler` from `server/src/lib/apiError.js` — throw `new ApiError(404, 'Not found', { code: 'NOT_FOUND' })` and let the global error handler format the response (it includes the `requestId`). Validate free-form text with `checkText()` and `TEXT_LIMITS` from `server/src/lib/validators.js` rather than inline magic numbers. The older try/catch shape below is still common in existing routes and still works:
 
 ```javascript
 // Route handler structure
@@ -228,34 +259,37 @@ router.post('/resource', authenticate, async (req, res) => {
 We follow a simple version-prefixed format:
 
 ```
-v1.02.XX: brief description of changes
+v1.07.XX Brief description of changes
 
 Optional longer description if needed.
 Multiple lines are fine.
-
-Co-Authored-By: Your Name <email@example.com>
 ```
+
+Do not add `Co-Authored-By` lines.
 
 ### Examples
 
 ```
-v1.02.85: add song search functionality
+v1.07.61 Add tentative gigs: announce to specific channels, confirm/reject
 
-v1.02.86: fix notification badge not clearing on channel click
+v1.07.72 Fix "need to log in on every refresh"
 
-v1.02.87: improve mobile touch targets, add dvh modal heights
+v1.07.79 Android UI/UX review fixes: keyboard, insets, push, Play subscriptions
 
 - Increase button padding for better tap targets
 - Use dynamic viewport height for modals
 - Add form autocomplete for mobile keyboards
 ```
 
+(The last example shows an optional body.)
+
 ### Commit Guidelines
 
 - **One feature/fix per commit** - Keep commits focused
-- **Bump version in package.json** - Update `client/package.json` version
+- **Bump the version** - Run `npm run bump:patch` (from `client/`, `server/`, or `mobile/`). It updates all three `package.json` files and `mobile/app.config.js`, and refuses to run if `client/src/data/releaseNotes.js` and `mobile/src/data/releaseNotes.js` differ or the newest note is more than 3 versions behind — add a user-facing note to both files, or pass `--allow-stale-notes` for releases with nothing user-visible
 - **Update CHANGELOG.md** - Add entry for significant changes
 - **Test before committing** - Ensure the app builds and runs
+- **Pre-commit hook** - husky runs `lint-staged`, which lints staged `mobile/src` and `client/src` files
 
 ---
 
@@ -274,6 +308,7 @@ v1.02.87: improve mobile touch targets, add dvh modal heights
    - Follow code style guidelines
    - Add comments for complex logic
    - Test on both desktop and mobile viewports
+   - Check web + mobile parity: if the change applies to both `client/` and `mobile/`, make it in both
 
 3. **Verify changes**
    ```bash
@@ -282,12 +317,19 @@ v1.02.87: improve mobile touch targets, add dvh modal heights
 
    # Server starts without errors
    cd server && npm run dev
+
+   # Tests pass
+   cd client && npm test       # Vitest
+   cd server && npm test       # Jest (needs a test DB); npm run test:unit for unit tests only
+   cd mobile && npm test && npm run lint
    ```
 
 4. **Update documentation if needed**
    - Add new endpoints to `API.md`
    - Update `README.md` for new features
    - Add entry to `CHANGELOG.md`
+   - Add a user-facing entry to both `releaseNotes.js` files if users will notice the change
+   - Add manual test cases to `TESTING-PROTOCOL.md` for major features
 
 ### PR Description Template
 
@@ -320,7 +362,7 @@ Before submitting changes, test:
 
 **Authentication**
 - [ ] Login/logout works
-- [ ] Session persists on refresh
+- [ ] Session persists on refresh (and across two open tabs)
 - [ ] Protected routes redirect properly
 
 **Messaging**
@@ -330,7 +372,9 @@ Before submitting changes, test:
 - [ ] Attachments upload and display
 
 **Mobile**
-- [ ] Touch targets are 44px minimum
+- [ ] Touch targets meet `MIN_TOUCH_TARGET` (44pt iOS / 48dp Android)
+- [ ] Inputs stay above the keyboard on both iOS and Android
+- [ ] Bottom-anchored UI clears the Android navigation bar (safe-area insets)
 - [ ] Modals don't overflow viewport
 - [ ] Bottom nav is accessible
 - [ ] Forms work with mobile keyboards

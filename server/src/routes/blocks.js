@@ -56,6 +56,15 @@ router.post('/', authenticate, apiLimiter, async (req, res) => {
       return res.status(404).json({ error: 'User not found' });
     }
 
+    // Only a NEW block notifies the developer. Re-posting an existing block
+    // used to send another email every time, which made this endpoint a way
+    // to flood the admin inbox and burn the transactional email quota that
+    // password resets depend on.
+    const alreadyBlocked = await prisma.blockedUser.findUnique({
+      where: { blockerId_blockedUserId: { blockerId: req.user.id, blockedUserId } },
+      select: { blockerId: true }
+    });
+
     const block = await prisma.blockedUser.upsert({
       where: {
         blockerId_blockedUserId: {
@@ -76,7 +85,7 @@ router.post('/', authenticate, apiLimiter, async (req, res) => {
       prisma.user.findUnique({ where: { id: blockedUserId }, select: { displayName: true, email: true } })
     ]);
 
-    if (resend) {
+    if (resend && !alreadyBlocked) {
       await resend.emails.send({
         from: `BandChat <noreply@${process.env.RESEND_DOMAIN || 'resend.dev'}>`,
         to: ADMIN_EMAIL,

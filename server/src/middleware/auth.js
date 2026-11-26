@@ -46,10 +46,11 @@ export const isWorkspaceMember = async (req, res, next) => {
     const { workspaceId } = req.params;
     const userId = req.user.id;
 
-    const membership = await prisma.workspaceMember.findUnique({
-      where: {
-        userId_workspaceId: { userId, workspaceId }
-      }
+    // WorkspaceMember isn't covered by the soft-delete middleware, so the
+    // workspace's own deletedAt has to be checked here -- otherwise members
+    // keep full access to a deleted workspace for its 30-day grace period.
+    const membership = await prisma.workspaceMember.findFirst({
+      where: { userId, workspaceId, workspace: { deletedAt: null } }
     });
 
     if (!membership) {
@@ -68,10 +69,11 @@ export const isWorkspaceAdmin = async (req, res, next) => {
     const { workspaceId } = req.params;
     const userId = req.user.id;
 
-    const membership = await prisma.workspaceMember.findUnique({
-      where: {
-        userId_workspaceId: { userId, workspaceId }
-      }
+    // WorkspaceMember isn't covered by the soft-delete middleware, so the
+    // workspace's own deletedAt has to be checked here -- otherwise members
+    // keep full access to a deleted workspace for its 30-day grace period.
+    const membership = await prisma.workspaceMember.findFirst({
+      where: { userId, workspaceId, workspace: { deletedAt: null } }
     });
 
     if (!membership || membership.role !== 'ADMIN') {

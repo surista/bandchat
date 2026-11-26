@@ -3,7 +3,7 @@ import { authenticate, isChannelMember } from '../middleware/auth.js';
 import { messageLimiter, searchLimiter } from '../middleware/rateLimit.js';
 import prisma from '../lib/prisma.js';
 import { isAllowedUploadUrl } from '../lib/validateUrl.js';
-import { deleteFile, isR2Url } from '../lib/storage.js';
+import { deleteUploadedFiles, resolveUploadSize } from '../lib/uploadRefs.js';
 import { safeDecrementStorage } from './uploads.js';
 import { sendPushToUser } from './push.js';
 import { getEffectivePlan, getPlanLimits } from '../lib/planLimits.js';
@@ -487,25 +487,42 @@ router.post('/channel/:channelId', authenticate, messageLimiter, isChannelMember
       }
     }
 
+    // Validate attachments up front. `size` is taken from R2 itself, not the
+    // request: it is what gets subtracted from the workspace's storage counter
+    // when the message is deleted, so a client-chosen number let anyone wind
+    // that counter down. An R2 URL that isn't an existing upload is dropped.
+    let validAttachments = [];
+    if (hasAttachments) {
+      const candidates = (Array.isArray(attachments) ? attachments : []).slice(0, 10).filter(att => {
+        if (!att || typeof att.url !== 'string') return false;
+        // Validate URL is from allowed upload provider
+        if (!isAllowedUploadUrl(att.url).valid) return false;
+        // L7: Validate attachment type is one of the allowed values
+        if (!att.type || !ALLOWED_ATTACHMENT_TYPES.includes(att.type)) return false;
+        // L7: Validate size is a reasonable positive number
+        if (typeof att.size !== 'number' || att.size <= 0 || att.size > MAX_ATTACHMENT_SIZE) return false;
+        // L3: Validate thumbnailUrl if provided
+        if (att.thumbnailUrl && (typeof att.thumbnailUrl !== 'string' || !isAllowedUploadUrl(att.thumbnailUrl).valid)) return false;
+        return true;
+      });
+      const realSizes = await Promise.all(candidates.map(att => resolveUploadSize(att.url, att.size)));
+      validAttachments = candidates
+        .map((att, i) => (realSizes[i] === null ? null : { ...att, size: realSizes[i] === undefined ? att.size : realSizes[i] }))
+        .filter(Boolean);
+      if (!hasContent && validAttachments.length === 0) {
+        return res.status(400).json({ error: 'Attachment could not be verified. Please upload it again.' });
+      }
+    }
+
     const message = await prisma.message.create({
       data: {
         content: hasContent ? content.trim() : '',
         authorId: req.user.id,
         channelId: req.params.channelId,
         parentId,
-        ...(hasAttachments && {
+        ...(validAttachments.length > 0 && {
           attachments: {
-            create: attachments.filter(att => {
-              // Validate URL is from allowed upload provider
-              if (!isAllowedUploadUrl(att.url).valid) return false;
-              // L7: Validate attachment type is one of the allowed values
-              if (!att.type || !ALLOWED_ATTACHMENT_TYPES.includes(att.type)) return false;
-              // L7: Validate size is a reasonable positive number
-              if (typeof att.size !== 'number' || att.size <= 0 || att.size > MAX_ATTACHMENT_SIZE) return false;
-              // L3: Validate thumbnailUrl if provided
-              if (att.thumbnailUrl && !isAllowedUploadUrl(att.thumbnailUrl).valid) return false;
-              return true;
-            }).map(att => ({
+            create: validAttachments.map(att => ({
               type: att.type,
               url: att.url,
               filename: typeof att.filename === 'string' ? att.filename.replace(/[<>"'\\]/g, '_').replace(/\.\./g, '_').substring(0, 255) : null,
@@ -616,6 +633,10 @@ router.post('/channel/:channelId', authenticate, messageLimiter, isChannelMember
       const mentionedUsers = workspaceMembers.filter(m => {
         const name = m.user.displayName?.toLowerCase();
         if (!name || name.length < 2) return false; // Skip very short names to prevent noise
+        // A private channel's content must never reach someone outside it. The
+        // `mention` socket event and push below both carry the message body, so
+        // "@Bob" typed in a private channel Bob isn't in would hand it to him.
+        if (channel.isPrivate && !channelMemberIds.has(m.userId)) return false;
         const pattern = new RegExp(`@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\b|$|\\s|[,;!?.])`, 'i');
         return pattern.test(contentLower);
       });
@@ -672,6 +693,14 @@ router.post('/channel/:channelId', authenticate, messageLimiter, isChannelMember
           })
         : [];
       const mutedParticipants = new Set(participantMutes.filter(m => m.muted).map(m => m.userId));
+      // Someone removed from a private channel keeps their old replies in the
+      // thread, but must stop receiving the contents of new ones.
+      if (channel.isPrivate) {
+        const currentMembers = new Set(participantMutes.map(m => m.userId));
+        for (const userId of [...participantIds]) {
+          if (!currentMembers.has(userId)) participantIds.delete(userId);
+        }
+      }
 
       // Thread-reply notifications need to deep-link into the thread view,
       // not just the channel. Without &thread=<parentId>, tapping the
@@ -899,17 +928,15 @@ router.delete('/:messageId', authenticate, async (req, res) => {
       where: { messageId: req.params.messageId },
       select: { url: true, thumbnailUrl: true, size: true },
     });
+    // The generated thumbnail is a separate R2 object; deleting only the
+    // original leaks it permanently. Its bytes were never added to the
+    // workspace counter, so freedBytes stays based on the original alone.
+    // Only files nothing else references are removed (see lib/uploadRefs.js),
+    // and only those give storage back.
+    const deletedUrls = await deleteUploadedFiles(attachments.flatMap(att => [att.url, att.thumbnailUrl]));
     let freedBytes = 0;
-    for (const att of attachments) {
-      // The generated thumbnail is a separate R2 object; deleting only the
-      // original leaks it permanently. Its bytes were never added to the
-      // workspace counter, so freedBytes stays based on the original alone.
-      for (const url of [att.url, att.thumbnailUrl]) {
-        if (url && isR2Url(url)) {
-          try { await deleteFile(url); } catch { /* best effort */ }
-        }
-      }
-      freedBytes += att.size || 0;
+    for (const url of deletedUrls) {
+      freedBytes += attachments.find(att => att.url === url)?.size || 0;
     }
     if (freedBytes > 0) {
       await safeDecrementStorage(message.channel.workspaceId, freedBytes).catch(() => {});
@@ -1826,6 +1853,20 @@ router.post('/:messageId/save', authenticate, async (req, res) => {
 
     if (!workspaceMember) {
       return res.status(403).json({ error: 'Not a member of this workspace' });
+    }
+
+    // Private channels and DMs: require channel membership too. Saved messages
+    // are returned with full content + attachments, so without this a
+    // bookmark is a read primitive for any message id in the workspace.
+    if (message.channel.isPrivate || message.channel.isDirect) {
+      const channelMembership = await prisma.channelMember.findUnique({
+        where: {
+          userId_channelId: { userId: req.user.id, channelId: message.channelId }
+        }
+      });
+      if (!channelMembership) {
+        return res.status(403).json({ error: 'Not a member of this channel' });
+      }
     }
 
     const saved = await prisma.savedMessage.upsert({

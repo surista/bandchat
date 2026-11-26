@@ -152,7 +152,7 @@ const fileFilter = (req, file, cb) => {
  * @param {Buffer} buffer - File content
  * @param {string} originalFilename - Original filename for Guitar Pro extension check
  */
-const validateFileType = async (buffer, originalFilename) => {
+export const validateFileType = async (buffer, originalFilename) => {
   // First, check for Guitar Pro files (custom detection)
   const guitarProResult = detectGuitarPro(buffer, originalFilename);
   if (guitarProResult.isGuitarPro) {

@@ -24,6 +24,7 @@ import { useLayout } from '../../hooks/useLayout';
 import { successNotification, selectionFeedback } from '../../utils/haptics';
 import { APP_BASE_URL } from '../../utils/constants';
 import api from '../../services/api';
+import { MIN_TOUCH_TARGET } from '../../utils/touchTarget';
 
 const STEPS = ['name', 'channels', 'invite', 'done'];
 const STEP_LABELS = { name: 'Name', channels: 'Channels', invite: 'Invite', done: 'Done' };
@@ -85,9 +86,16 @@ export default function OnboardingWizardScreen({ navigation }) {
       }
       Alert.alert(
         'Cancel setup?',
-        'You\'ll be signed out and returned to the login screen.',
+        'Joining a band that already uses BandChat? Enter its invite code instead. Otherwise you\'ll be signed out and returned to the login screen.',
         [
           { text: 'Keep going', style: 'cancel' },
+          // Someone invited to an existing band had no way out of "create a
+          // workspace" except making a junk one or signing out. The workspace
+          // list's empty state has the Join with Invite Code flow.
+          {
+            text: 'Join with invite code',
+            onPress: () => navigation.replace('WorkspaceList', { showList: true }),
+          },
           {
             text: 'Sign out',
             style: 'destructive',
@@ -717,7 +725,7 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 12,
     borderRadius: 8,
-    minHeight: 44,
+    minHeight: MIN_TOUCH_TARGET,
   },
   shareButtonText: { fontSize: 15, fontWeight: '600' },
   emailRow: { flexDirection: 'row', gap: 8 },
@@ -729,7 +737,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 14,
   },
-  sendButton: { paddingHorizontal: 16, borderRadius: 8, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
+  sendButton: { paddingHorizontal: 16, borderRadius: 8, alignItems: 'center', justifyContent: 'center', minHeight: MIN_TOUCH_TARGET },
   sendButtonText: { color: '#ffffff', fontSize: 14, fontWeight: '600' },
   emailError: { color: '#ef4444', fontSize: 12, marginTop: 6 },
   sentRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },

@@ -3,7 +3,27 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const RECENT_EMOJIS_KEY = 'recentEmojis';
 const MAX_RECENT_EMOJIS = 20;
+// Offline queue is stored per user (`offlineMessageQueue:<userId>`). The bare
+// key is the pre-scoping global queue: its items carry no owner, so they can't
+// be attributed safely and are discarded rather than sent as whoever happens
+// to be signed in.
 const OFFLINE_QUEUE_KEY = 'offlineMessageQueue';
+const offlineQueueKey = (userId) => `${OFFLINE_QUEUE_KEY}:${userId}`;
+
+// Written once this version has run on an install — see isFreshInstall().
+const INSTALL_MARKER_KEY = 'bandchat-install-marker';
+// Keys ThemeContext has written on every launch since the first mobile release
+// (once its hydration finishes), so any install that has been opened before
+// has at least one of them.
+const LEGACY_INSTALL_EVIDENCE_KEYS = ['bandchat-theme', 'bandchat-mode'];
+
+// iOS: readable in the background after the first unlock, and never restored
+// onto another device from a backup. Ignored on Android. Note expo-secure-store
+// only applies this when the Keychain item is created — overwriting an
+// existing item updates its value and keeps its old accessibility.
+const SECURE_STORE_OPTIONS = {
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+};
 
 const FALLBACK_PREFIX = '__fallback_';
 
@@ -37,7 +57,7 @@ const storage = {
   async setItem(key, value) {
     let secureOk = false;
     try {
-      await SecureStore.setItemAsync(key, value);
+      await SecureStore.setItemAsync(key, value, SECURE_STORE_OPTIONS);
       secureOk = true;
       // Clean up fallback if secure store succeeds
       AsyncStorage.removeItem(FALLBACK_PREFIX + key).catch(() => {});
@@ -108,33 +128,90 @@ export async function addRecentEmoji(emoji) {
   }
 }
 
-/** Offline message queue (text messages only) */
-export async function getOfflineQueue() {
+/**
+ * Offline message queue (text messages only), scoped to the signed-in user.
+ * Every function is a no-op without a userId, and reads drop any item that
+ * isn't stamped with that userId — a message queued by one account must never
+ * be flushed under another.
+ */
+export async function getOfflineQueue(userId) {
+  if (!userId) return [];
   try {
-    const json = await AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
-    return json ? JSON.parse(json) : [];
+    const json = await AsyncStorage.getItem(offlineQueueKey(userId));
+    const queue = json ? JSON.parse(json) : [];
+    return Array.isArray(queue) ? queue.filter(m => m && m.userId === userId) : [];
   } catch {
     return [];
   }
 }
 
-export async function addToOfflineQueue(message) {
+export async function addToOfflineQueue(message, userId) {
+  if (!userId) return;
   try {
-    const queue = await getOfflineQueue();
-    queue.push(message);
-    await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+    const queue = await getOfflineQueue(userId);
+    queue.push({ ...message, userId });
+    await AsyncStorage.setItem(offlineQueueKey(userId), JSON.stringify(queue));
   } catch (e) {
     console.error('Failed to add message to offline queue:', e);
   }
 }
 
-export async function removeFromOfflineQueue(tempId) {
+export async function removeFromOfflineQueue(tempId, userId) {
+  if (!userId) return;
   try {
-    const queue = await getOfflineQueue();
+    const queue = await getOfflineQueue(userId);
     const filtered = queue.filter(m => m.tempId !== tempId);
-    await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(filtered));
+    await AsyncStorage.setItem(offlineQueueKey(userId), JSON.stringify(filtered));
   } catch (e) {
     console.error('Failed to remove message from offline queue:', e);
+  }
+}
+
+/**
+ * Remove a user's offline queue (logout / session expiry / account deletion),
+ * plus the legacy unscoped queue. Never throws.
+ */
+export async function clearOfflineQueue(userId) {
+  const keys = [OFFLINE_QUEUE_KEY];
+  if (userId) keys.push(offlineQueueKey(userId));
+  try {
+    await AsyncStorage.multiRemove(keys);
+  } catch {
+    // Best-effort
+  }
+}
+
+/**
+ * True only when this is provably the first launch of a new install: the
+ * storage read succeeded, and neither our install marker nor any key an
+ * earlier version would have left behind exists.
+ *
+ * Why it matters: iOS Keychain items survive an app uninstall but AsyncStorage
+ * doesn't, so a reinstall would otherwise come up signed in from the old
+ * tokens with the biometric-lock preference gone. (Android wipes both stores
+ * together on uninstall — the caller only acts on this on iOS.)
+ *
+ * Fails closed in the "don't sign anyone out" direction — any storage error
+ * returns false. Must be called before anything else writes to AsyncStorage on
+ * launch (AuthContext calls it first thing, ahead of ThemeContext's first
+ * write), and the caller should follow up with markInstallSeen().
+ */
+export async function isFreshInstall() {
+  try {
+    const pairs = await AsyncStorage.multiGet([INSTALL_MARKER_KEY, ...LEGACY_INSTALL_EVIDENCE_KEYS]);
+    if (!Array.isArray(pairs) || pairs.length === 0) return false;
+    return pairs.every(pair => Array.isArray(pair) && pair[1] === null);
+  } catch {
+    return false;
+  }
+}
+
+/** Record that this install has launched. Never throws. */
+export async function markInstallSeen() {
+  try {
+    await AsyncStorage.setItem(INSTALL_MARKER_KEY, '1');
+  } catch {
+    // Best-effort — the legacy evidence keys cover a failed write.
   }
 }
 

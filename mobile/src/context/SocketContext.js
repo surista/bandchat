@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { AppState } from 'react-native';
 import { io } from 'socket.io-client';
 import Constants from 'expo-constants';
 import { useAuth } from './AuthContext';
@@ -43,9 +44,21 @@ export function SocketProvider({ children }) {
       },
       transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionAttempts: MAX_RECONNECT_ATTEMPTS,
+      // Never give up. With a finite cap the manager stops for good after a
+      // few failed attempts (~20s in a tunnel, or a server deploy) and nothing
+      // restarted it: no live messages or badges until the app was killed.
+      reconnectionAttempts: Infinity,
       reconnectionDelay: RECONNECT_DELAY,
+      reconnectionDelayMax: 10000,
     });
+
+    const scheduleReconnect = () => {
+      if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current);
+      reconnectTimeout.current = setTimeout(() => {
+        reconnectTimeout.current = null;
+        if (!newSocket.connected) newSocket.connect();
+      }, 5000);
+    };
 
     newSocket.on('connect', () => {
       setConnected(true);
@@ -89,20 +102,33 @@ export function SocketProvider({ children }) {
           const refreshed = await api.refreshAccessToken();
           if (refreshed) {
             reconnectAttempts.current = 0;
-            // Socket.IO will auto-reconnect with the fresh token via auth callback
+            // Must reconnect explicitly: when the server's auth middleware
+            // rejects the handshake, socket.io-client destroys the socket
+            // before emitting connect_error and does NOT auto-reconnect.
+            if (!newSocket.connected) newSocket.connect();
           } else if (!api.refreshToken) {
             // Tokens were definitively cleared (server rejected refresh token)
             setError('Session expired');
+          } else {
+            // Refresh failed for a transient reason (network / 5xx) and the
+            // tokens are intact — same dead-socket situation, so try again.
+            scheduleReconnect();
           }
-          // If refresh returned false but tokens still exist, it was a network issue.
-          // Socket.IO's built-in reconnection will retry automatically.
         } catch {
-          // Network error — let Socket.IO retry
+          scheduleReconnect();
         } finally {
           refreshingToken.current = false;
         }
       } else if (reconnectAttempts.current >= MAX_RECONNECT_ATTEMPTS) {
         setError('Connection failed after multiple attempts');
+      }
+    });
+
+    // Belt and braces: coming back to the foreground with a socket that is
+    // neither connected nor trying to be, kick it.
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && !newSocket.connected && !newSocket.active) {
+        newSocket.connect();
       }
     });
 
@@ -112,6 +138,7 @@ export function SocketProvider({ children }) {
       if (reconnectTimeout.current) {
         clearTimeout(reconnectTimeout.current);
       }
+      appStateSub.remove();
       newSocket.disconnect();
       setSocket(null);
       setConnected(false);

@@ -244,8 +244,8 @@ function MashupsTab({ workspaceId, colors }) {
 
       {/* Song Picker */}
       <Modal visible={showPicker} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowPicker(false)}>
-        <TouchableOpacity style={styles.pickerOverlay} activeOpacity={1} onPress={() => setShowPicker(false)} accessibilityRole="button" accessibilityLabel="Dismiss song picker">
-          <View style={[styles.pickerContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal>
+        <TouchableOpacity style={styles.pickerOverlay} activeOpacity={1} onPress={() => setShowPicker(false)} accessible={false} accessibilityRole="button" accessibilityLabel="Dismiss song picker">
+          <View style={[styles.pickerContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => setShowPicker(false)}>
             <Text style={[styles.pickerTitle, { color: colors.textPrimary }]} accessibilityRole="header">Select Song</Text>
             <FlatList
               data={songs}
@@ -471,7 +471,7 @@ export default function SongIntelligenceScreen({ navigation, route }) {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer]} edges={['bottom']}>
       {/* Tabs */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.noGrow} contentContainerStyle={styles.tabRow}>
         {TABS.map(tab => (
           <TouchableOpacity
             key={tab}
@@ -499,6 +499,9 @@ export default function SongIntelligenceScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
+  // Horizontal ScrollViews default to flexGrow: 1 and would share the
+  // screen's free height with the list below them.
+  noGrow: { flexGrow: 0 },
   container: { flex: 1 },
   tabletContainer: { maxWidth: 700, width: '100%', alignSelf: 'center' },
   // Tabs

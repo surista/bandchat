@@ -3,6 +3,52 @@
 > This document is for the BandChat development team. It describes how the
 > website template works, how it should integrate with BandChat's admin UI,
 > and what the end-to-end flow looks like for a non-technical band admin.
+>
+> **Status (verified against v1.07.79, November 2026):** shipped in v1.05.07 and extended through v1.07.58. Sections 1–10 below are the original v1.05.07 design spec, kept for context; where the implementation differs, a short **Implemented as** note says so. Section 0 is the source of truth for how it works today (`server/src/routes/website.js`, `server/src/services/websiteDeployment.js`, `client/src/components/channels/WebsiteTab.jsx`, `mobile/src/screens/settings/WebsiteSettingsScreen.js`).
+
+---
+
+## 0. Current Implementation (v1.07.79)
+
+### Endpoints (`/api/website`)
+
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| GET | `/:workspaceId` | Member | Config + `websiteEnabled`, `websiteUrl`, `websiteStatus`, `websiteDeployedAt` |
+| PUT | `/:workspaceId/config` | Admin | Save config JSON without deploying (band name required; max 50KB; per-field length caps) |
+| POST | `/:workspaceId/deploy` | Admin, `deployLimiter` (5/h) | First deploy: create repo from template, write `site.config.js`, create Vercel project, set env vars, add `<slug>.bandchat.app`, create deploy hook, trigger first deployment. Redeploy: rewrite `site.config.js` + fire deploy hook |
+| POST | `/:workspaceId/sync` | Admin | Push the saved config to the repo, then rebuild (deploy hook, or deployment API fallback). Clears a stuck `error` status |
+| GET | `/:workspaceId/template-version` | Admin | `{ band, latest }` template versions, for the "upgrade available" hint |
+| POST | `/:workspaceId/upgrade-template` | Admin, `deployLimiter` | Copy latest template source into the band repo (keeps `site.config.js`, images, synced data) and rebuild |
+| DELETE | `/:workspaceId` | Admin | Delete Vercel project + GitHub repo, revoke API tokens, clear website fields |
+| GET | `/:workspaceId/status` | Member | `{ status, deployedAt, url }` |
+| GET | `/api/:workspaceId/data` | `Authorization: Bearer <WebsiteApiToken>` | Data feed for the band site (see below) |
+| POST | `/api/:workspaceId/song-request` | Public, `publicFormLimiter` (20/h/IP) | Song request form; requires `config.features.songRequests`; stored as `SongRequest`, emailed to workspace admins |
+| POST | `/api/:workspaceId/contact` | Public, `publicFormLimiter` | Contact form; stored as `ContactSubmission`, emailed to admins |
+
+`WebsiteApiToken`: 32 random bytes, generated on first deploy, stored SHA-256 hashed, passed to the site as `BANDCHAT_API_TOKEN` / `SYNC_API_TOKEN`. The token must match the `:workspaceId` in the URL.
+
+### What the data feed returns (`GET /api/:workspaceId/data`)
+
+`{ workspace: { name, slug, config }, gigs, songs, setlists, bandMembers }`, filtered for a public audience:
+
+- **Gigs** — only `type: GIG`, non-personal, and status not `CANCELLED` or `PENDING` (tentative gigs, v1.07.61, never reach the site until confirmed). `pay` is never selected. Each gig gets a `posterUrl` (first image in its media) and its `media` list.
+- **Setlists** — only those with `performedAt <= now` (v1.07.51). `performedAt` is set when the linked gig is marked complete (or manually), so a setlist built ahead of an upcoming show is not exposed before it's played.
+- **Songs** — title, artist, duration, key, BPM.
+- **Band members** — name, image, notes, guest flag, and full `stints` (instruments + dates), so the template can work out who played what when.
+- **Config** — `customizations` (YouTube embeds, custom links) is stripped unless `config.useCustomizations === true` (the kill switch in the Website tab). Data stays in the DB, so toggling back restores it.
+
+### Per-gig lineup (v1.07.58)
+
+Per-gig lineups come from the authenticated gig list, `GET /api/gigs/workspace/:workspaceId`, not from the token-guarded data feed. Each `attendees[].bandMember.instruments` is resolved from that member's `InstrumentStint` history **as of the gig's date** (`resolveInstrumentsAsOfDate` in `gigs.js`), so a one-off sub or a later permanent lineup change shows correctly on each historical gig. Before v1.07.58 the field was unset and the template's Lineup section fell back to the current roster.
+
+### Automatic rebuilds
+
+`triggerWebsiteSync(workspaceId)` is called from song, gig, setlist, and band-member mutations. It is debounced per workspace: it fires the deploy hook 5 minutes after the last change, so a bulk import triggers one rebuild. This is Option B from §5, with the Sync button as Option C.
+
+### Server env vars
+
+`GITHUB_TOKEN`, `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `WEBSITE_GITHUB_ORG` (default `bandchat-sites`), `WEBSITE_TEMPLATE_REPO` (default `bandchat-website-template`), `API_URL` (public API base baked into sites; falls back to `https://$RAILWAY_PUBLIC_DOMAIN/api`), plus `RESEND_API_KEY` / `RESEND_FROM_EMAIL`, which are passed through to each site.
 
 ---
 
@@ -137,12 +183,16 @@ A React + Vite single-page application that:
 | `RESEND_FROM_EMAIL` | For email | Sender email address |
 | `ANTHROPIC_API_KEY` | For AI agents | Anthropic API key (shared) |
 
+> **Implemented as:** on first deploy BandChat sets `BANDCHAT_API_URL`, `BANDCHAT_API_TOKEN`, `BANDCHAT_WORKSPACE_ID`, `VITE_BANDCHAT_URL`, `VITE_WORKSPACE_ID`, `SYNC_BANDCHAT_URL`, `SYNC_WORKSPACE_ID`, `SYNC_API_TOKEN`, `SITE_DOMAIN`, `BAND_NAME`, `CONTACT_EMAIL`, and (when set on the server) `RESEND_API_KEY` / `RESEND_FROM_EMAIL`. Generated sites sync with the API token. `SYNC_EMAIL` / `SYNC_PASSWORD` are not set by BandChat; only a hand-built site that syncs through user-authenticated routes needs them. `ANTHROPIC_API_KEY` is not set automatically.
+
 ---
 
 ## 3. Admin UI: "Website" Tab in Bandspace Settings
 
 ### Location
 Add a new tab in Bandspace Settings called **"Website"** (alongside existing tabs like Members, Billing, etc.)
+
+> **Implemented as:** Settings → Website on web (`WebsiteTab.jsx`) and mobile (`WebsiteSettingsScreen.js`). Beyond this spec it adds genre template presets, logo/hero uploads, font pairings, advanced customizations (YouTube embeds, custom links) behind a `useCustomizations` toggle, Save Config in every state, Sync, Upgrade Template, and Delete.
 
 ### States
 
@@ -217,6 +267,8 @@ Toggle switches for each feature:
 ## 4. Backend: Deployment Flow
 
 When admin clicks **"Deploy Website"**, BandChat backend should:
+
+> **Implemented as:** see §0. Differences from the steps below: the repo is created with GitHub's **generate-from-template** API (`POST /repos/{org}/{template}/generate`) in `WEBSITE_GITHUB_ORG`, not forked. The domain is `<slug>.bandchat.app`, not `.bandchat.com`. Images are uploaded through the normal `/api/uploads` flow, not a separate `websites/` R2 path. A Vercel deploy hook is created and stored in `websiteDeployHook`, but the first build uses the deployments API because deploy hooks don't work for a first build.
 
 ### Step 1: Fork the template
 ```javascript
@@ -374,6 +426,8 @@ Admin clicks "Sync Data" in the Website tab:
 
 **Recommended: Option B** (webhook) for automatic updates, with Option C as a manual fallback.
 
+> **Implemented as:** Option B with a 5-minute per-workspace debounce (`triggerWebsiteSync`), plus Option C. The Sync button also rewrites `site.config.js` from the saved config before rebuilding. The site fetches data at build time from `GET /api/website/api/:workspaceId/data` using its API token.
+
 ---
 
 ## 6. DNS Setup for *.bandchat.com
@@ -384,6 +438,7 @@ Admin clicks "Sync Data" in the Website tab:
    ```
    *.bandchat.com  CNAME  cname.vercel-dns.com
    ```
+   > **Implemented as:** sites use `*.bandchat.app`. Custom domains are not yet automated from the Website tab.
 
 2. In Vercel, each project gets its subdomain added via API (Step 6 above).
 
@@ -431,11 +486,15 @@ model Workspace {
 }
 ```
 
+> **Implemented as:** `websiteEnabled`, `websiteUrl`, `websiteRepoName` (repo name rather than URL), `websiteVercelId`, `websiteConfig` (Json), `websiteDeployedAt`, `websiteStatus` (`'deploying' | 'active' | 'error'`), and `websiteDeployHook`, plus a separate `WebsiteApiToken` model (hashed token per workspace, cascade-deleted with the workspace). Soft-delete purge also deletes the Vercel project and GitHub repo.
+
 ---
 
 ## 9. Security Considerations
 
-- **Service account**: Create a dedicated BandChat user for sync operations (not the admin's personal credentials)
+- **Service account**: Create a dedicated BandChat user for sync operations (not the admin's personal credentials). *Implemented as a per-workspace `WebsiteApiToken` instead, so no user credentials are stored on Vercel.*
+- **Public payload**: the data feed excludes gig `pay`, tentative/cancelled gigs, and not-yet-performed setlists (see §0). Gig `notes` and soundcheck/doors times are still included and are worth reviewing against what templates render
+- **Public forms**: song-request/contact endpoints are rate-limited (20/h/IP), length-capped, and HTML-escape and header-sanitize everything that goes into admin emails
 - **GitHub token**: Use a fine-grained token scoped to only the template repos
 - **Vercel token**: Use a team-level token, not personal
 - **Shared API keys**: Resend and Anthropic keys are shared across all band sites via Vercel env vars — scope spending limits

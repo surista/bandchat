@@ -37,7 +37,7 @@ function VerifyEmailChange() {
   }, [searchParams, updateUser]);
 
   return (
-    <div className="min-h-screen bg-gray-950 flex items-center justify-center p-4">
+    <div data-dark-surface className="min-h-screen bg-gray-950 flex items-center justify-center p-4">
       <div className="bg-gray-900 rounded-xl shadow-2xl border border-gray-800 p-8 max-w-md w-full text-center">
         {status === 'verifying' && (
           <>

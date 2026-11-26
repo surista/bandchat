@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { useTheme } from '../../context/ThemeContext';
 import Badge from '../../components/Badge';
 import { SkeletonList } from '../../components/SkeletonLoader';
@@ -39,7 +40,7 @@ import { formatDateOnly, toDateOnlyString } from '../../utils/formatDate';
 
 export default function SetlistListScreen({ navigation, route }) {
   const { workspaceId } = route.params;
-  const { colors } = useTheme();
+  const { colors, mode } = useTheme();
   const { isTablet, contentMaxWidth } = useLayout();
   const toast = useToast();
 
@@ -251,6 +252,8 @@ export default function SetlistListScreen({ navigation, route }) {
         venueLogoUrl,
         transitionPaddingSecs,
         notes,
+        // Match the detail screen's export, which honours this setting.
+        useShortNames: selectedSetlist.useShortNames || false,
         // Header shows the performance date (as the web export does), not today.
         date: selectedSetlist.performedAt ? formatDateOnly(selectedSetlist.performedAt, 'EEEE, dd-MMM-yyyy') : undefined,
       });
@@ -436,6 +439,12 @@ export default function SetlistListScreen({ navigation, route }) {
           style={[styles.sheet, { backgroundColor: colors.bgPrimary }]}
           edges={Platform.OS === 'android' ? ['top', 'bottom'] : ['bottom']}
         >
+        {/* Android only: there the sheet is full-screen and paints the page
+            background under a status bar still styled for the navigation
+            header underneath (light icons on a light surface in light
+            themes). On iOS the page sheet sits below the status bar, over the
+            dimmed parent, so the header's style is still the right one. */}
+        {Platform.OS === 'android' && <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />}
         <KeyboardAvoidingView
           style={[styles.sheet, { backgroundColor: colors.bgPrimary }]}
           behavior="padding"

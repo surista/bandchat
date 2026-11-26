@@ -38,7 +38,7 @@ export default {
     name: 'BandChat',
     slug: 'bandchat',
     scheme: 'bandchat',
-    version: '1.07.79',
+    version: '1.07.80',
     // 'default' (not 'portrait') so the Android manifest doesn't ship
     // screenOrientation="PORTRAIT" — Android 16 force-ignores that on
     // tablets/foldables anyway and Google Play flags it as a recommended
@@ -61,7 +61,7 @@ export default {
     ios: {
       supportsTablet: true,
       bundleIdentifier: 'com.bandchat.mobile',
-      buildNumber: '10779',
+      buildNumber: '10780',
       associatedDomains: ['applinks:bandchat.vercel.app'],
       entitlements: {
         'com.apple.security.application-groups': ['group.com.bandchat.manager.mobile'],
@@ -70,7 +70,7 @@ export default {
         NSCameraUsageDescription: 'BandChat needs camera access to take photos for your profile and messages.',
         NSPhotoLibraryUsageDescription: 'BandChat needs photo library access to share images in messages and set your profile picture.',
         NSPhotoLibraryAddUsageDescription: 'BandChat needs permission to save images to your photo library.',
-        NSMicrophoneUsageDescription: 'BandChat needs microphone access to record audio for band recordings.',
+        NSMicrophoneUsageDescription: 'BandChat needs microphone access to record voice messages.',
         NSCalendarsUsageDescription: 'BandChat can add gigs and rehearsals to your device calendar.',
         NSCalendarsFullAccessUsageDescription: 'BandChat can add gigs and rehearsals to your device calendar.',
         NSFaceIDUsageDescription: 'BandChat uses Face ID to quickly unlock the app.',
@@ -98,7 +98,7 @@ export default {
         return file ? { googleServicesFile: file } : {};
       })()),
       softwareKeyboardLayoutMode: 'resize',
-      versionCode: 10779,
+      versionCode: 10780,
       allowBackup: false,
       predictiveBackGestureEnabled: true,
       adaptiveIcon: {
@@ -126,16 +126,33 @@ export default {
           category: ['BROWSABLE', 'DEFAULT'],
         },
       ],
+      // No photo/video/audio *read* permissions: images are chosen through
+      // the system photo picker (no permission needed) and expo-media-library
+      // is only used write-only, to save an attachment to the gallery
+      // (MediaLibrary.requestPermissionsAsync(true) — WRITE_EXTERNAL_STORAGE
+      // on Android 12 and below, nothing on 13+).
       permissions: [
         'CAMERA',
-        'READ_MEDIA_IMAGES',
-        'READ_MEDIA_VIDEO',
         'RECORD_AUDIO',
         'READ_CALENDAR',
         'WRITE_CALENDAR',
         'VIBRATE',
         'INTERNET',
         'ACCESS_NETWORK_STATE',
+      ],
+      // expo-media-library, expo-image-picker, expo-file-system and expo-image
+      // each declare some of these in their own library manifests / config
+      // plugins. Blocking them (tools:node="remove") keeps them out of the
+      // merged manifest whatever a dependency asks for. If a feature ever
+      // needs to *read* the device library (not just pick or save), remove
+      // the relevant entry here and pass `granularPermissions` to the
+      // expo-media-library plugin below.
+      blockedPermissions: [
+        'android.permission.READ_EXTERNAL_STORAGE',
+        'android.permission.READ_MEDIA_IMAGES',
+        'android.permission.READ_MEDIA_VIDEO',
+        'android.permission.READ_MEDIA_AUDIO',
+        'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
       ],
     },
     web: {
@@ -175,7 +192,14 @@ export default {
       'expo-calendar',
       'expo-image-picker',
       'expo-notifications',
-      'expo-media-library',
+      [
+        'expo-media-library',
+        {
+          // Default is ['photo', 'video', 'audio'], which adds
+          // READ_MEDIA_IMAGES / _VIDEO / _AUDIO. Saving needs none of them.
+          granularPermissions: [],
+        },
+      ],
       'expo-quick-actions',
       'expo-apple-authentication',
       [

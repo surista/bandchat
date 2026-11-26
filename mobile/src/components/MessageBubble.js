@@ -1,5 +1,5 @@
 import { memo, useState, useEffect, useRef, useMemo, forwardRef, useImperativeHandle } from 'react';
-import { View, Text, Pressable, Animated, Linking, StyleSheet, Platform } from 'react-native';
+import { View, Text, Pressable, Animated, Linking, StyleSheet, Platform, ActivityIndicator } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -9,6 +9,7 @@ import { Audio } from 'expo-av';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { format, isToday, isYesterday } from 'date-fns';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
 import { lightImpact } from '../utils/haptics';
 import LinkPreview from './LinkPreview';
 import getAvatarColor from '../utils/getAvatarColor';
@@ -19,7 +20,7 @@ import { MIN_TOUCH_TARGET } from '../utils/touchTarget';
 import { trackEmojiUsage } from '../utils/emojiFrequency';
 import { useLayout } from '../hooks/useLayout';
 import { formatDuration } from '../utils/formatDuration';
-import { broadcastAudioPlay, subscribeAudioPause } from '../utils/audioPlaybackCoordinator';
+import { broadcastAudioPlay, subscribeAudioPause, prepareAudioPlayback } from '../utils/audioPlaybackCoordinator';
 
 const YT_REGEX = /(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/|m\.youtube\.com\/watch\?v=)([\w-]{11})/;
 
@@ -316,6 +317,25 @@ const MessageBubble = forwardRef(function MessageBubble({ message, isGrouped, on
 
   const swipeEnabled = !isPending && (!!onSwipeReply || !!onSwipeReact);
 
+  // Reply / react / the action menu are otherwise gesture-only (swipe, long
+  // press), which VoiceOver and Switch Control users can't perform. Exposed
+  // as custom actions on the message text — the element VoiceOver actually
+  // focuses. (Not on the row: making the row itself one accessible element
+  // would hide the reactions, links and attachments inside it.)
+  const a11yActions = isPending ? undefined : [
+    ...(onSwipeReply ? [{ name: 'reply', label: 'Reply' }] : []),
+    ...(onSwipeReact ? [{ name: 'react', label: `React with ${SWIPE_REACT_EMOJI}` }] : []),
+    ...(onLongPress ? [{ name: 'more', label: 'More actions' }] : []),
+  ];
+  const handleA11yAction = (event) => {
+    const name = event?.nativeEvent?.actionName;
+    if (name === 'reply') onSwipeReply?.(message);
+    else if (name === 'react') {
+      trackEmojiUsage(SWIPE_REACT_EMOJI);
+      onSwipeReact?.(message.id, SWIPE_REACT_EMOJI);
+    } else if (name === 'more') handleLongPress();
+  };
+
   if (isGrouped) {
     return (
     <>
@@ -340,7 +360,7 @@ const MessageBubble = forwardRef(function MessageBubble({ message, isGrouped, on
           <View style={{ width: density.groupedSpacerWidth }} />
           <View style={styles.contentContainer}>
             {message.content ? (
-              <Text style={[styles.content, { color: colors.textPrimary, fontSize: density.contentFontSize, lineHeight: density.contentLineHeight }]} maxFontSizeMultiplier={1.6}>
+              <Text style={[styles.content, { color: colors.textPrimary, fontSize: density.contentFontSize, lineHeight: density.contentLineHeight }]} maxFontSizeMultiplier={1.6} accessibilityActions={a11yActions} onAccessibilityAction={handleA11yAction}>
                 {renderContent(message.content)}
                 {isEdited && <Text style={[styles.edited, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.2}> (edited)</Text>}
               </Text>
@@ -349,6 +369,24 @@ const MessageBubble = forwardRef(function MessageBubble({ message, isGrouped, on
             {message.content && !message.hidePreview && !YT_REGEX.test(message.content) ? <LinkPreview content={message.content} isOwn={isOwn} onDismiss={onTogglePreview ? () => onTogglePreview(message.id) : undefined} blockedDomains={blockedDomains} onLongPress={onLinkLongPress} /> : null}
             {renderAttachments(message.attachments, onImagePress, attachmentWidth, attachmentHeight, handleLongPress)}
             {renderReactions(message.reactions, colors, message.id, onReactionPress, onReactionLongPress)}
+            {/* Same reply-count link as the ungrouped branch — without it a
+                thread on a grouped message was invisible. */}
+            {message._count?.replies > 0 && (
+              <Pressable
+                onPress={() => onReplyPress?.(message)}
+                style={({ pressed }) => [
+                  { minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' },
+                  pressed && Platform.OS === 'ios' && { opacity: 0.6 },
+                ]}
+                android_ripple={{ color: colors.border, borderless: true }}
+                accessibilityRole="button"
+                accessibilityLabel={`${message._count.replies} ${message._count.replies === 1 ? 'reply' : 'replies'}, view thread`}
+              >
+                <Text style={[styles.replyCount, { color: colors.primary }]} maxFontSizeMultiplier={1.3}>
+                  {message._count.replies} {message._count.replies === 1 ? 'reply' : 'replies'}
+                </Text>
+              </Pressable>
+            )}
           </View>
         </Reanimated.View>
       </GestureDetector>
@@ -422,7 +460,7 @@ const MessageBubble = forwardRef(function MessageBubble({ message, isGrouped, on
           </Text>
         </View>
         {message.content ? (
-          <Text style={[styles.content, { color: colors.textPrimary, fontSize: density.contentFontSize, lineHeight: density.contentLineHeight }]} maxFontSizeMultiplier={1.6}>
+          <Text style={[styles.content, { color: colors.textPrimary, fontSize: density.contentFontSize, lineHeight: density.contentLineHeight }]} maxFontSizeMultiplier={1.6} accessibilityActions={a11yActions} onAccessibilityAction={handleA11yAction}>
             {renderContent(message.content)}
             {isEdited && <Text style={[styles.edited, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.2}> (edited)</Text>}
           </Text>
@@ -662,9 +700,16 @@ function DocumentAttachment({ url, filename }) {
 
 function AudioAttachment({ url, filename }) {
   const { colors } = useTheme();
+  const toast = useToast();
   const [playing, setPlaying] = useState(false);
   const [sound, setSound] = useState(null);
   const soundRef = useRef(null);
+  // True while Audio.Sound.createAsync is in flight. The ref is the guard
+  // (state would be stale inside a second tap in the same frame); the state
+  // only drives the spinner.
+  const loadingRef = useRef(false);
+  const [loadingSound, setLoadingSound] = useState(false);
+  const mountedRef = useRef(true);
   const [duration, setDuration] = useState(0);
   const [position, setPosition] = useState(0);
   const progressAnim = useRef(new Animated.Value(0)).current;
@@ -683,6 +728,7 @@ function AudioAttachment({ url, filename }) {
     };
     const unsubscribe = subscribeAudioPause(listener);
     return () => {
+      mountedRef.current = false;
       unsubscribe();
       soundRef.current?.unloadAsync().catch(() => {});
     };
@@ -700,6 +746,10 @@ function AudioAttachment({ url, filename }) {
   }, [position, duration, progressAnim]);
 
   const togglePlay = async () => {
+    // A second tap while the first is still loading used to create a second
+    // player — the first kept playing with nothing holding a reference to
+    // pause it.
+    if (loadingRef.current) return;
     if (playing && sound) {
       await sound.pauseAsync();
       setPlaying(false);
@@ -708,8 +758,11 @@ function AudioAttachment({ url, filename }) {
       await sound.playAsync();
       setPlaying(true);
     } else {
+      loadingRef.current = true;
+      setLoadingSound(true);
       try {
         broadcastAudioPlay(playerIdRef.current);
+        await prepareAudioPlayback();
         const { sound: newSound } = await Audio.Sound.createAsync(
           { uri: url },
           { shouldPlay: true },
@@ -730,11 +783,20 @@ function AudioAttachment({ url, filename }) {
             }
           }
         );
+        if (!mountedRef.current) {
+          // Scrolled away / left the screen while loading — don't leave an
+          // unreachable player running.
+          newSound.unloadAsync().catch(() => {});
+          return;
+        }
         soundRef.current = newSound;
         setSound(newSound);
         setPlaying(true);
       } catch (err) {
-        // silently fail
+        if (mountedRef.current) toast.error("Couldn't play this audio. Check your connection and try again.");
+      } finally {
+        loadingRef.current = false;
+        if (mountedRef.current) setLoadingSound(false);
       }
     }
   };
@@ -754,8 +816,13 @@ function AudioAttachment({ url, filename }) {
       android_ripple={{ color: colors.border }}
       accessibilityRole="button"
       accessibilityLabel={`${playing ? 'Pause' : 'Play'} audio ${filename || ''}, duration ${displayDuration}`}
+      accessibilityState={{ busy: loadingSound }}
     >
-      <Ionicons name={playing ? 'pause' : 'play'} size={18} color={colors.textPrimary} style={styles.audioIcon} />
+      {loadingSound ? (
+        <ActivityIndicator size="small" color={colors.textPrimary} style={[styles.audioIcon, styles.audioSpinner]} />
+      ) : (
+        <Ionicons name={playing ? 'pause' : 'play'} size={18} color={colors.textPrimary} style={styles.audioIcon} />
+      )}
       <View style={styles.audioDetails}>
         {/* Waveform visualization */}
         <View style={styles.waveformContainer}>

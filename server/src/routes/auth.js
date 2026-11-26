@@ -535,7 +535,7 @@ router.post('/google', authLimiter, async (req, res) => {
 });
 
 // Link Google account to existing local account
-router.post('/link-google', authenticate, async (req, res) => {
+router.post('/link-google', authLimiter, authenticate, async (req, res) => {
   try {
     if (!googleClient) {
       return res.status(500).json({ error: 'Google authentication is not configured' });
@@ -730,7 +730,7 @@ router.post('/apple', authLimiter, async (req, res) => {
 });
 
 // Link Apple account to existing account
-router.post('/link-apple', authenticate, async (req, res) => {
+router.post('/link-apple', authLimiter, authenticate, async (req, res) => {
   try {
     const { identityToken } = req.body;
 
@@ -1373,10 +1373,19 @@ router.post('/reset-password', authLimiter, async (req, res) => {
     // Hash new password and clear reset token
     const hashedPassword = await bcrypt.hash(password, 12);
 
+    // A reset is the owner taking the account back, so it must also cancel
+    // anything a previous holder of the session left in flight: a pending
+    // email change could otherwise be confirmed AFTER the reset and move the
+    // account to the attacker's address. Completing a reset also proves
+    // control of the mailbox.
     const updateData = {
       password: hashedPassword,
       passwordResetToken: null,
-      passwordResetExpires: null
+      passwordResetExpires: null,
+      pendingEmail: null,
+      verificationToken: null,
+      verificationExpires: null,
+      emailVerified: true
     };
 
     if (user.authProvider === 'google' || user.authProvider === 'apple') {

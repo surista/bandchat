@@ -7,7 +7,21 @@ import ConfirmDialog from '../common/ConfirmDialog';
 import { useToast } from '../../context/ToastContext';
 import LyricsModal from './LyricsModal';
 
-function SongForm({ song, workspaceId, onSave, onClose, initialTab }) {
+// Which song-link field a pre-filled URL belongs in (only YouTube and Spotify
+// have dedicated fields; anything else goes into notes so it isn't lost).
+function classifyPrefillUrl(url) {
+  if (!url || !isSafeUrl(url)) return {};
+  try {
+    const host = new URL(url).hostname;
+    if (host.includes('youtube.com') || host.includes('youtu.be')) return { youtubeUrl: url };
+    if (host.includes('spotify.com')) return { spotifyUrl: url };
+  } catch {
+    return {};
+  }
+  return { notes: url };
+}
+
+function SongForm({ song, workspaceId, onSave, onClose, initialTab, prefill = null }) {
   // Parse existing key into root and mode
   const parseKey = (key) => {
     if (!key) return { root: '', isMinor: false };
@@ -39,19 +53,22 @@ function SongForm({ song, workspaceId, onSave, onClose, initialTab }) {
 
   const { root: initialRoot, isMinor: initialIsMinor } = parseKey(song?.key);
 
-  const [formData, setFormData] = useState({
-    title: song?.title || '',
+  const [formData, setFormData] = useState(() => {
+    const prefillLinks = !song && prefill ? classifyPrefillUrl(prefill.url) : {};
+    return {
+    title: song?.title || (!song && prefill?.title) || '',
     shortName: song?.shortName || '',
     artist: song?.artist || '',
     durationStr: secondsToTime(song?.duration),
     keyRoot: initialRoot,
     keyIsMinor: initialIsMinor,
     bpm: song?.bpm || '',
-    notes: song?.notes || '',
+    notes: song?.notes || prefillLinks.notes || '',
     lyrics: song?.lyrics || '',
     arrangement: song?.arrangement || '',
-    youtubeUrl: song?.youtubeUrl || '',
-    spotifyUrl: song?.spotifyUrl || ''
+    youtubeUrl: song?.youtubeUrl || prefillLinks.youtubeUrl || '',
+    spotifyUrl: song?.spotifyUrl || prefillLinks.spotifyUrl || ''
+    };
   });
   const [activeTab, setActiveTab] = useState(initialTab || 'details');
   const [loading, setLoading] = useState(false);

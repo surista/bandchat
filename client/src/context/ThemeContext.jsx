@@ -183,7 +183,7 @@ const structuralColors = {
     bgSecondary: '#f3f4f6',  // gray-100
     bgTertiary: '#e5e7eb',   // gray-200
     textPrimary: '#111827',  // gray-900
-    textSecondary: '#6b7280', // gray-500
+    textSecondary: '#4b5563', // gray-600 — matches main.css light vars; gray-500 was below AA on bgSecondary/Tertiary
     border: '#d1d5db',       // gray-300
     badgeKey: '#7c3aed',
     badgeBpm: '#2563eb',

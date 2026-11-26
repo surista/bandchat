@@ -793,10 +793,13 @@ router.post('/api/:workspaceId/contact', publicFormLimiter, async (req, res) => 
     // Workspace must exist and not be deleted
     const workspace = await prisma.workspace.findFirst({
       where: { id: workspaceId, deletedAt: null },
-      select: { id: true, name: true, websiteConfig: true },
+      select: { id: true, name: true, websiteConfig: true, websiteEnabled: true },
     });
 
-    if (!workspace) {
+    // The form only exists on a band's published website. Without this check
+    // anyone could email the admins of ANY workspace, by id, with their own
+    // content and reply-to address.
+    if (!workspace || !workspace.websiteEnabled) {
       return res.status(404).json({ error: 'Band not found' });
     }
 

@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
+  AccessibilityInfo,
   View,
   Text,
   TextInput,
@@ -43,6 +44,14 @@ export default function LoginScreen({ navigation }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const passwordRef = useRef(null);
+  const canSubmit = !!email.trim() && !!password;
+
+  // accessibilityLiveRegion is Android-only, so on iOS a new error was never
+  // spoken. Announce it for VoiceOver (Android already reads the live region).
+  useEffect(() => {
+    if (error && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(error);
+  }, [error]);
 
   useEffect(() => {
     if (!GOOGLE_SIGN_IN_AVAILABLE) return;
@@ -127,17 +136,20 @@ export default function LoginScreen({ navigation }) {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         >
+          {/* Text outside the card sits on colors.sidebar (dark in every
+              theme), so it uses headerText — textPrimary is near-black in
+              light mode and was unreadable here. */}
           <View style={styles.header}>
-            <Text style={[styles.title, { color: colors.textPrimary }]} accessibilityRole="header" maxFontSizeMultiplier={1.6}>BandChat</Text>
-            <Text style={[styles.subtitle, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.6}>
+            <Text style={[styles.title, { color: colors.headerText }]} accessibilityRole="header" maxFontSizeMultiplier={1.6}>BandChat</Text>
+            <Text style={[styles.subtitle, { color: colors.headerText, opacity: 0.75 }]} maxFontSizeMultiplier={1.6}>
               Sign in to your workspace
             </Text>
           </View>
 
           <View style={[styles.card, { backgroundColor: colors.bgSecondary }]}>
             {error ? (
-              <View style={styles.errorBox} accessibilityLiveRegion="polite">
-                <Text style={styles.errorText} maxFontSizeMultiplier={1.5}>{error}</Text>
+              <View style={[styles.errorBox, { borderColor: colors.error }]} accessibilityLiveRegion="polite">
+                <Text style={[styles.errorText, { color: colors.error }]} maxFontSizeMultiplier={1.5}>{error}</Text>
               </View>
             ) : null}
 
@@ -154,12 +166,16 @@ export default function LoginScreen({ navigation }) {
               autoComplete="email"
               textContentType="emailAddress"
               editable={!loading}
+              returnKeyType="next"
+              onSubmitEditing={() => passwordRef.current?.focus()}
+              blurOnSubmit={false}
               accessibilityLabel="Email address"
             />
 
             <Text style={[styles.label, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.6}>Password</Text>
             <View style={styles.passwordWrapper}>
               <TextInput
+                ref={passwordRef}
                 style={[styles.input, styles.passwordInput, { backgroundColor: colors.bgTertiary, color: colors.textPrimary, borderColor: colors.border }]}
                 placeholder="Your password"
                 placeholderTextColor={colors.textSecondary}
@@ -188,11 +204,12 @@ export default function LoginScreen({ navigation }) {
             </View>
 
             <PressableRow
-              style={[styles.button, { backgroundColor: colors.primary }, loading && styles.buttonDisabled]}
+              style={[styles.button, { backgroundColor: colors.primary }, (loading || !canSubmit) && styles.buttonDisabled]}
               onPress={handleSubmit}
-              disabled={loading}
+              disabled={loading || !canSubmit}
               rippleColor="rgba(255,255,255,0.2)"
               accessibilityRole="button"
+              accessibilityState={{ disabled: loading || !canSubmit }}
               accessibilityLabel="Sign in"
             >
               {loading ? (
@@ -205,6 +222,7 @@ export default function LoginScreen({ navigation }) {
             <TouchableOpacity
               style={styles.linkButton}
               onPress={() => navigation.navigate('ForgotPassword')}
+              hitSlop={{ top: 10, bottom: 10, left: 16, right: 16 }}
               accessibilityRole="button"
               accessibilityLabel="Forgot password"
             >
@@ -214,6 +232,7 @@ export default function LoginScreen({ navigation }) {
             <TouchableOpacity
               style={styles.linkButton}
               onPress={() => navigation.navigate('Signup')}
+              hitSlop={{ top: 10, bottom: 10, left: 16, right: 16 }}
               accessibilityRole="button"
               accessibilityLabel="Go to sign up"
             >
@@ -257,18 +276,18 @@ export default function LoginScreen({ navigation }) {
           <View style={styles.footer}>
             <View style={styles.footerLinks}>
               <TouchableOpacity onPress={() => Linking.openURL(`${APP_BASE_URL}/privacy`)} accessibilityRole="link" accessibilityLabel="Privacy Policy">
-                <Text style={[styles.footerLink, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>Privacy</Text>
+                <Text style={[styles.footerLink, { color: colors.headerText, opacity: 0.75 }]} maxFontSizeMultiplier={1.5}>Privacy</Text>
               </TouchableOpacity>
-              <Text style={[styles.footerDot, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>{'\u00B7'}</Text>
+              <Text style={[styles.footerDot, { color: colors.headerText, opacity: 0.75 }]} maxFontSizeMultiplier={1.5}>{'\u00B7'}</Text>
               <TouchableOpacity onPress={() => Linking.openURL(`${APP_BASE_URL}/terms`)} accessibilityRole="link" accessibilityLabel="Terms of Service">
-                <Text style={[styles.footerLink, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>Terms</Text>
+                <Text style={[styles.footerLink, { color: colors.headerText, opacity: 0.75 }]} maxFontSizeMultiplier={1.5}>Terms</Text>
               </TouchableOpacity>
-              <Text style={[styles.footerDot, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>{'\u00B7'}</Text>
+              <Text style={[styles.footerDot, { color: colors.headerText, opacity: 0.75 }]} maxFontSizeMultiplier={1.5}>{'\u00B7'}</Text>
               <TouchableOpacity onPress={() => Linking.openURL(`${APP_BASE_URL}/support`)} accessibilityRole="link" accessibilityLabel="Support">
-                <Text style={[styles.footerLink, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>Support</Text>
+                <Text style={[styles.footerLink, { color: colors.headerText, opacity: 0.75 }]} maxFontSizeMultiplier={1.5}>Support</Text>
               </TouchableOpacity>
             </View>
-            <Text style={[styles.footerVersion, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
+            <Text style={[styles.footerVersion, { color: colors.headerText }]} maxFontSizeMultiplier={1.5}>
               v{Constants.expoConfig?.version || '1.0.0'}
             </Text>
           </View>

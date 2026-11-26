@@ -1,8 +1,9 @@
 import { createContext, useContext, useState, useCallback, useMemo, useRef, useEffect } from 'react';
-import { View, Text, TouchableOpacity, Animated, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, Animated, StyleSheet, Platform, AccessibilityInfo } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from './ThemeContext';
+import { MIN_TOUCH_TARGET } from '../utils/touchTarget';
 
 const ToastContext = createContext(null);
 
@@ -116,6 +117,12 @@ export function ToastProvider({ children }) {
   const addToast = useCallback((message, type = 'info', duration = 4000) => {
     const id = ++toastId;
     setToasts(prev => [...prev, { id, message, type, exiting: false }]);
+    // iOS has no live regions (accessibilityLiveRegion on the toast is
+    // Android-only), so VoiceOver never heard a toast. Android already
+    // announces via the live region — announcing there too would double up.
+    if (Platform.OS === 'ios' && message) {
+      AccessibilityInfo.announceForAccessibility(String(message));
+    }
 
     if (duration > 0) {
       const timer = setTimeout(() => removeToast(id), duration);
@@ -182,8 +189,8 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   toastCloseButton: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: MIN_TOUCH_TARGET,
+    minHeight: MIN_TOUCH_TARGET,
     justifyContent: 'center',
     alignItems: 'center',
     marginLeft: 4,

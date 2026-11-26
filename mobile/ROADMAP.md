@@ -1,5 +1,7 @@
 # BandChat Mobile — Project Roadmap
 
+> Last audited: November 2026 (v1.07.79). Phases 1–19 are from the original March 2026 roadmap; Phases 20–23 record what has shipped since (and a few earlier features that were never listed). Open items are under **Next Up**.
+
 ## Completed Phases
 
 ### Phase 1 — Auth & Workspaces
@@ -46,7 +48,7 @@
 - Settings hub with grouped menu items
 - Edit profile (avatar, display name, bio)
 - Security (change password, change email, auth provider)
-- Appearance (dark/light toggle, 12 theme swatches)
+- Appearance (dark/light toggle, 12 theme swatches — now auto/light/dark and 20+ themes)
 - Notifications (snooze options, status display)
 - Workspace members (admin: toggle roles, remove)
 - Invite people (copy code, share, regenerate, email invite)
@@ -62,7 +64,7 @@
 - Medley create/edit with song ordering (up/down/remove)
 - Recording list with type/song filter chips
 - Recording create with file upload (expo-document-picker)
-- Inline audio/video playback (expo-av)
+- Inline audio/video playback (expo-av; video migrated to expo-video in v1.06.74)
 
 ### Phase 9 — Timeline & Achievements
 - Timeline screen with events grouped by year
@@ -126,7 +128,7 @@
 - Swipe gestures on messages (swipe right to reply, left to quick-react with thumbs up)
 - App icon quick actions via expo-quick-actions (Next Gig, New Message, Calendar)
 - Image thumbnails generated server-side with sharp for faster loading
-- Web: API response caching with TTL, lazy-loaded auth/legal routes, message virtualization (150-message DOM cap)
+- Web: API response caching with TTL, lazy-loaded auth/legal routes, message virtualization (150-message DOM cap — removed in v1.06.60 because it broke scroll-back; `MessageList` now renders all loaded messages with memoized rows)
 
 ### Phase 19 — Performance & Gig Enhancements
 - API caching with in-memory TTL cache (30-60s depending on resource) with auto-invalidation on mutations
@@ -157,6 +159,65 @@
 - Source maps disabled in production builds
 - npm audit fixes (react-router-dom, rollup)
 
+### Phase 20 — Previously Unlisted (shipped before the March 2026 audit)
+- Live Mode, practice tracker, voice messages, lyrics, gig gallery, seen-by, iCal feed (v1.03.62)
+- Subscriptions via RevenueCat with Upgrade screen (v1.04.41–v1.04.78)
+- iPad support and tablet layout constraints (v1.04.58, v1.04.92)
+- iOS share extension → Share Receive screen (v1.04.71)
+- Biometric lock with 5-minute background grace period (v1.05.19)
+- Stage plots: editor, equipment icons, text labels, PDF export (v1.04.83–v1.04.89)
+- Band website settings (v1.05.07+), Venues (v1.05.32)
+
+### Phase 21 — Calendar, Messaging & Platform (v1.06.x)
+- Multi-day events, multi-select event-type filter, workspace avatars, workspace switcher (v1.06.01–v1.06.08)
+- iOS home-screen widgets (v1.06.16), cross-workspace calendar conflict detection (v1.06.18)
+- iPad landscape split view (master/detail) (v1.06.32)
+- Event comments with count badges and push (v1.06.35–v1.06.41)
+- HEIC photo transcode on-device (v1.06.42), reaction users sheet (v1.06.44)
+- Per-song transition padding and padded setlist totals (v1.06.50–v1.06.52)
+- Gig Archive screen (v1.06.70), `@channel`/`@here`/`@everyone` mentions (v1.06.73)
+- Code-review tiers 1–4: contrast, a11y labels, Android ripple, Pressable migration (v1.06.76–v1.06.79)
+- Notification deep-link fixes, onboarding escape hatch (v1.06.99–v1.07.00)
+
+### Phase 22 — Polish, Sync & What's New (v1.07.00–v1.07.47)
+- Apple-first sign-in on iOS with clear Google Sign-In errors (v1.07.01)
+- Thread-reply pushes deep-link into the thread; reply counts persisted to SQLite (v1.07.05–v1.07.06)
+- MP3/audio attachments in channels and DMs (v1.07.08); audio/video cap raised to 500MB (v1.07.17)
+- "What's new" dialog + Settings → About BandChat (v1.07.11)
+- Android phones portrait-locked, tablets/foldables rotate (v1.07.13)
+- Storage-wrapper migration, a11y sweeps, touch targets, per-screen ErrorBoundary (v1.07.18–v1.07.21)
+- 11 custom bottom sheets migrated to native `ActionSheet` (v1.07.22)
+- Per-group channel sort (v1.07.26); user preferences sync across devices (v1.07.29)
+- Channel open lands on first unread (v1.07.33)
+- Most-used emojis lead every picker, incl. swipe-to-react and the quick row (v1.07.40)
+- Live Mode auto-advance rework (v1.07.45)
+
+### Phase 23 — Review Rollups & Android (v1.07.48–v1.07.79)
+- Reliable in-chat video controls + Save Video (v1.07.53–v1.07.55)
+- Full-app mobile review: crash, data-loss, HIG/touch-target fixes; shared audio playback coordinator (v1.07.54)
+- "Search this channel" and search results that jump to the exact message (v1.07.57)
+- Back button works after deep links (v1.07.60)
+- Tentative gigs announced to chosen channels, with confirm/reject (v1.07.61)
+- "Expand replies inline" option (v1.07.63)
+- Cloudflare Turnstile on signup (v1.07.68)
+- Multi-workspace push labels (v1.07.75); reworked setlist creation, setlist date fix (v1.07.76)
+- Pinned messages visible under the iOS large-title header + header pin indicator (v1.07.77)
+- Jump-to-message forward paging with held live messages and "Jump to latest" (v1.07.78)
+- Android review: `react-native-keyboard-controller` everywhere (Android 15+ edge-to-edge), safe-area insets, FCM wiring + notification channels, `useDiscardChangesGuard` on edit screens, Live Mode double-back, Google Play subscription fixes (v1.07.79)
+
+---
+
+## Next Up
+
+Carried from the deferred-items list in `CLAUDE.md` (re-check against the tree before starting):
+
+- [ ] Finish the `ActionSheet` migration: `SettingsScreen` (workspace avatar menu), `SongIntelligenceScreen`, `GigListScreen`, `WorkspaceListScreen`, `ChannelSettingsScreen`, `KittyScreen` pickers
+- [ ] Dynamic Type sweep: add `maxFontSizeMultiplier` to the ~20 screens still missing it
+- [ ] Stage plot coordinates: normalize mobile editor coordinates to the 900×500 canvas web uses
+- [ ] First-unread scroll position: pin the "New messages" divider near the top instead of centered
+- [ ] Typed `Message` shape (first candidate if adopting TypeScript)
+- [ ] Server-side refresh-token reuse grace window (fixes remaining web ↔ mobile token races)
+
 ---
 
 ## Platform-Specific Features
@@ -168,6 +229,10 @@ Some features are intentionally available on only one platform:
 |---------|--------|-------------|
 | Audio Analyzer | CPU-intensive WASM (Essentia.js), file system access | SongDetailScreen shows hint |
 | Slack Import Wizard | One-time admin task, large file uploads | SettingsScreen shows hint |
+| Split View | Needs ≥1024px width, mouse-first | Hidden below `lg:` (iPad has its own master/detail split) |
+| Public Show Pages toggle | Fans view in a browser at `/show/<gigId>` | Share the link manually |
+| Booking Inbox | Public form at `/book/<slug>` + admin inbox table | Manage from web |
+| Setlist print preview / Word export | Font-size stepper and `.doc` download | Mobile prints/shares PDF via expo-print |
 
 ### Mobile Only
 | Feature | Reason |
@@ -192,11 +257,11 @@ All core features (messaging, songs, setlists, gigs, practice, polls, bulk impor
 
 | Area | Parity | Notes |
 |------|--------|-------|
-| Messaging | 99% | Full parity — pinned messages, saved messages, link previews, reactions, swipe gestures |
-| Songs | 90% | Web has Song Suggestions; both have bulk import |
-| Setlists | 85% | Web has advanced drag-drop; mobile has print/share |
-| Gigs/Calendar | 90% | Web has month view; mobile has iCal subscribe |
+| Messaging | 100% | Pinned, saved, link previews, reactions, group mentions, inline thread replies, jump-to-message, video download; swipe gestures mobile-only |
+| Songs | 90% | Web has Song Suggestions + Audio Analyzer; both have bulk import |
+| Setlists | 85% | Web has advanced drag-drop, print preview, Word export; mobile has print/share |
+| Gigs/Calendar | 95% | Both have tentative gigs + Gig Archive; web has month view, Show Pages, Booking Inbox; mobile has iCal subscribe + device calendar |
 | Members | 95% | Excellent parity |
 | Settings | 85% | Mobile has more granular security options |
 
-Last audit: March 2026
+Last audit: November 2026 (v1.07.79)

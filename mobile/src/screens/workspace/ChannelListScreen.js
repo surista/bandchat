@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { Image } from 'expo-image';
-import { successNotification, errorNotification, selectionFeedback } from '../../utils/haptics';
+import { successNotification, warningNotification, selectionFeedback } from '../../utils/haptics';
 import { MIN_TOUCH_TARGET } from '../../utils/touchTarget';
 import { getAllGroupSorts, setGroupSort, sortChannels, SORT_LABELS } from '../../utils/channelGroupSort';
 import userPreferences from '../../services/userPreferences';
@@ -227,6 +227,7 @@ export default function ChannelListScreen({ navigation, route }) {
   // New DM modal
   const [showNewDM, setShowNewDM] = useState(false);
   const [members, setMembers] = useState([]);
+  const [membersLoading, setMembersLoading] = useState(false);
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
 
   const activeChannelRef = useRef(null);
@@ -584,11 +585,16 @@ export default function ChannelListScreen({ navigation, route }) {
   const openNewDM = useCallback(async () => {
     setShowNewDM(true);
     setSelectedMemberIds([]);
+    setMembersLoading(true);
     try {
       const ws = await api.getWorkspace(workspaceId);
       setMembers((ws.members || []).filter(m => m.userId !== user?.id));
     } catch (err) {
       Alert.alert('Error', err.message || 'Failed to load members');
+    } finally {
+      // Without this the list's empty state was a spinner that never stopped
+      // when the load failed or there was simply nobody else to message.
+      setMembersLoading(false);
     }
   }, [workspaceId, user?.id]);
 
@@ -651,7 +657,7 @@ export default function ChannelListScreen({ navigation, route }) {
 
   const handleDeleteGroup = useCallback(async () => {
     if (!selectedGroup) return;
-    errorNotification();
+    warningNotification();
     Alert.alert(
       'Delete Section',
       `Delete "${selectedGroup.name}"? Channels in this section will become ungrouped.`,
@@ -1207,9 +1213,25 @@ export default function ChannelListScreen({ navigation, route }) {
                   </TouchableOpacity>
                 );
               }}
-              ListEmptyComponent={
+              ListEmptyComponent={membersLoading ? (
                 <ActivityIndicator style={{ padding: 20 }} color={colors.primary} />
-              }
+              ) : (
+                <View style={{ padding: 20, alignItems: 'center' }}>
+                  <Ionicons name="people-outline" size={32} color={colors.textSecondary} style={{ marginBottom: 8 }} />
+                  <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '600', marginBottom: 4 }} maxFontSizeMultiplier={1.5}>No other members yet</Text>
+                  <Text style={{ color: colors.textSecondary, fontSize: 13, textAlign: 'center', marginBottom: 12 }} maxFontSizeMultiplier={1.5}>
+                    Invite your bandmates to start a conversation.
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => { setShowNewDM(false); setSelectedMemberIds([]); navigation.navigate('Invite', { workspaceId }); }}
+                    style={{ minHeight: MIN_TOUCH_TARGET, justifyContent: 'center', paddingHorizontal: 16 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Invite people"
+                  >
+                    <Text style={{ color: colors.primary, fontSize: 15, fontWeight: '600' }} maxFontSizeMultiplier={1.5}>Invite People</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             />
             <View style={styles.modalActions}>
               <TouchableOpacity

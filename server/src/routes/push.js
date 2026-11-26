@@ -10,6 +10,27 @@ const expo = new Expo();
 
 const router = express.Router();
 
+// Web Push services of the browsers we support: Chrome/Edge/Android (FCM),
+// Firefox (Mozilla autopush), Safari (Apple), legacy Edge (WNS).
+const PUSH_SERVICE_HOSTS = [
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'push.services.mozilla.com',
+  'push.apple.com',
+  'notify.windows.com',
+];
+
+function isPushServiceEndpoint(endpoint) {
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== 'https:' || url.port) return false;
+    const host = url.hostname.toLowerCase();
+    return PUSH_SERVICE_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+  } catch {
+    return false;
+  }
+}
+
 // Configure web-push with VAPID keys
 if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
   webpush.setVapidDetails(
@@ -36,8 +57,16 @@ router.post('/subscribe', authenticate, apiLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Invalid subscription data' });
     }
 
-    if (endpoint.length > 2000 || keys.p256dh.length > 500 || keys.auth.length > 500) {
+    if (typeof endpoint !== 'string' || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string' ||
+        endpoint.length > 2000 || keys.p256dh.length > 500 || keys.auth.length > 500) {
       return res.status(400).json({ error: 'Invalid subscription data' });
+    }
+
+    // The server POSTs to this URL on every push for the user, so it has to be
+    // a real browser push service -- not an arbitrary host of the caller's
+    // choosing (blind SSRF).
+    if (!isPushServiceEndpoint(endpoint)) {
+      return res.status(400).json({ error: 'Unsupported push service' });
     }
 
     // Upsert subscription (update if exists, create if not)

@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import api from '../../services/api';
+import ConfirmDialog from '../common/ConfirmDialog';
+import { escapeHtml } from '../../utils/escapeHtml';
+import { clickableProps } from '../../utils/a11y';
 import '../../../styles/stagePlot.css';
 
 // ─── SVG icon templates ───
@@ -388,6 +391,7 @@ export default function StagePlotCreator({ workspaceId }) {
   const [activePlotData, setActivePlotData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [deletePlotId, setDeletePlotId] = useState(null); // plot pending delete confirmation
 
   // Fetch all plots
   useEffect(() => {
@@ -476,25 +480,40 @@ export default function StagePlotCreator({ workspaceId }) {
     const bandName = data.bandName || '';
     const eventName = data.eventName || '';
     const eventDate = data.eventDate || '';
-    const sw = data.stageWidth || 900;
-    const sh = data.stageHeight || 500;
-    const items = data.items || [];
+    // Plot data is user-authored JSON from the server. Everything below is
+    // interpolated into an HTML string for document.write, so numbers are
+    // coerced + clamped (a string like `0px" onmouseover="…` in item.x would
+    // otherwise break out of the style attribute) and text is escaped,
+    // quotes included.
+    const num = (v, fallback, min, max) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.min(max, Math.max(min, n));
+    };
+    const sw = num(data.stageWidth, 900, 100, 5000);
+    const sh = num(data.stageHeight, 500, 100, 5000);
+    const items = Array.isArray(data.items) ? data.items.filter(Boolean) : [];
 
-    const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const escHtml = escapeHtml;
 
     // Render items as absolutely positioned elements
     const itemsHtml = items.map(item => {
+      const x = num(item.x, 0, -10000, 10000);
+      const y = num(item.y, 0, -10000, 10000);
       if (item.type === 'text') {
-        return `<div style="position:absolute;left:${item.x}px;top:${item.y}px;font-size:12px;font-weight:500;color:#333;background:rgba(200,200,200,0.3);border:1px dashed #999;border-radius:3px;padding:2px 6px;white-space:nowrap">${escHtml(item.text || '')}</div>`;
+        return `<div style="position:absolute;left:${x}px;top:${y}px;font-size:12px;font-weight:500;color:#333;background:rgba(200,200,200,0.3);border:1px dashed #999;border-radius:3px;padding:2px 6px;white-space:nowrap">${escHtml(item.text || '')}</div>`;
       }
-      const svg = SVG_TEMPLATES[item.type] || '';
-      const label = LABEL_MAP[item.type] || item.type;
+      const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+      const svg = hasOwn(SVG_TEMPLATES, item.type) ? SVG_TEMPLATES[item.type] : '';
+      const label = hasOwn(LABEL_MAP, item.type) ? LABEL_MAP[item.type] : item.type;
+      const scale = num(item.scale, 1, 0.1, 10);
+      const rotation = num(item.rotation, 0, -3600, 3600);
       const transformParts = [];
-      if (item.scale && item.scale !== 1) transformParts.push(`scale(${item.scale})`);
+      if (scale !== 1) transformParts.push(`scale(${scale})`);
       if (item.flipX) transformParts.push('scaleX(-1)');
-      if (item.rotation) transformParts.push(`rotate(${item.rotation}deg)`);
+      if (rotation) transformParts.push(`rotate(${rotation}deg)`);
       const transformStyle = transformParts.length > 0 ? `transform:${transformParts.join(' ')};transform-origin:center center;` : '';
-      return `<div style="position:absolute;left:${item.x}px;top:${item.y}px;display:flex;flex-direction:column;align-items:center;gap:2px;${transformStyle}">${svg}<span style="font-size:9px;text-transform:uppercase;letter-spacing:0.5px;background:rgba(0,0,0,0.6);color:#fff;padding:1px 4px;border-radius:2px;white-space:nowrap">${escHtml(label)}</span></div>`;
+      return `<div style="position:absolute;left:${x}px;top:${y}px;display:flex;flex-direction:column;align-items:center;gap:2px;${transformStyle}">${svg}<span style="font-size:9px;text-transform:uppercase;letter-spacing:0.5px;background:rgba(0,0,0,0.6);color:#fff;padding:1px 4px;border-radius:2px;white-space:nowrap">${escHtml(label)}</span></div>`;
     }).join('');
 
     const isLandscape = sw > sh;
@@ -621,7 +640,8 @@ export default function StagePlotCreator({ workspaceId }) {
             <div
               key={plot.id}
               className="sp-list-item flex items-center gap-3 px-4 py-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] hover:bg-[var(--color-bg-tertiary)] cursor-pointer transition-colors"
-              onClick={() => openPlot(plot.id)}
+              {...clickableProps(() => openPlot(plot.id))}
+              aria-label={`Open stage plot ${plot.title}`}
             >
               <div className="text-2xl">🎤</div>
               <div className="flex-1 min-w-0">
@@ -637,6 +657,7 @@ export default function StagePlotCreator({ workspaceId }) {
                   onClick={(e) => { e.stopPropagation(); handlePrint(plot, plot.data); }}
                   className="p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors"
                   title="Print or save as PDF"
+                  aria-label={`Print ${plot.title}`}
                 >
                   🖨️
                 </button>
@@ -644,13 +665,15 @@ export default function StagePlotCreator({ workspaceId }) {
                   onClick={(e) => { e.stopPropagation(); duplicatePlot(plot.id); }}
                   className="p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors"
                   title="Duplicate"
+                  aria-label={`Duplicate ${plot.title}`}
                 >
                   📋
                 </button>
                 <button
-                  onClick={(e) => { e.stopPropagation(); if (confirm('Delete this stage plot?')) deletePlot(plot.id); }}
+                  onClick={(e) => { e.stopPropagation(); setDeletePlotId(plot.id); }}
                   className="p-1.5 text-[var(--color-text-muted)] hover:text-red-400 transition-colors"
                   title="Delete"
+                  aria-label={`Delete ${plot.title}`}
                 >
                   🗑️
                 </button>
@@ -659,6 +682,20 @@ export default function StagePlotCreator({ workspaceId }) {
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={deletePlotId !== null}
+        title="Delete Stage Plot"
+        message="Delete this stage plot? This cannot be undone."
+        confirmText="Delete"
+        confirmVariant="danger"
+        onConfirm={() => {
+          const id = deletePlotId;
+          setDeletePlotId(null);
+          deletePlot(id);
+        }}
+        onCancel={() => setDeletePlotId(null)}
+      />
     </div>
   );
 }

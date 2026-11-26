@@ -20,6 +20,8 @@ This document describes the technical architecture, data flow, and design decisi
 
 BandChat is a Slack-like collaboration platform designed for bands and musicians. It combines real-time messaging with band-specific features like song management, setlist building, gig tracking, and availability calendars.
 
+There are two parallel frontends for the same backend: the React web client (`client/`, hosted on Vercel) and the Expo/React Native mobile app (`mobile/`). The diagram shows the web client; the mobile app talks to the server the same way (REST + Socket.IO) and adds a local SQLite cache. The server also provisions optional per-band public websites (see `SYNC-SPEC.md`).
+
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │                        Client (React)                           │
@@ -69,6 +71,16 @@ BandChat is a Slack-like collaboration platform designed for bands and musicians
 | **@dnd-kit** | Drag and drop for setlists |
 | **date-fns** | Date formatting and manipulation |
 
+### Mobile
+| Technology | Purpose |
+|------------|---------|
+| **Expo SDK 54 / React Native** | Native iOS + Android app |
+| **React Navigation (native-stack)** | Navigation |
+| **expo-sqlite** | Local message cache and offline send queue |
+| **react-native-keyboard-controller** | Keyboard avoidance on both platforms |
+| **react-native-purchases** | RevenueCat in-app subscriptions |
+| **Expo Notifications / SecureStore** | Push notifications, token storage |
+
 ### Backend
 | Technology | Purpose |
 |------------|---------|
@@ -78,13 +90,19 @@ BandChat is a Slack-like collaboration platform designed for bands and musicians
 | **Prisma** | Database ORM |
 | **PostgreSQL** | Primary database |
 | **JWT** | Authentication tokens |
-| **Cloudflare R2** | File storage (images, audio, video) |
+| **Cloudflare R2** | File storage (images, audio, video, backups) |
+| **sharp** | Server-side image thumbnails |
 | **Resend** | Transactional emails |
 | **RevenueCat** | Subscription management |
+| **web-push / expo-server-sdk** | Web and mobile push notifications |
+| **Cloudflare Turnstile** | Bot protection on signup |
+| **GitHub + Vercel APIs** | Band website provisioning |
 
 ---
 
 ## Data Model
+
+The Prisma schema (`server/prisma/schema.prisma`) has 57 models and 8 enums. The diagrams below show the main relationships; `TECHNICAL.md` lists every model.
 
 ### Core Entities
 
@@ -99,9 +117,12 @@ User ─────────────┬────────── Wo
                   ▼                     ▼
                Message ◄─────────── Attachment
                   │
-                  ▼
-              Reaction
+                  ├── Reaction
+                  ├── ThreadRead / PinnedMessage
+                  └── SavedMessage / Mention   (per-user bookmarks, @mentions)
 ```
+
+User and Workspace are soft-deleted (`deletedAt`, 30-day grace period); a Prisma middleware in `server/src/lib/prisma.js` filters them out of every query automatically.
 
 ### Band Features
 
@@ -110,11 +131,15 @@ Workspace
     │
     ├── Song ──────────────── SongAttachment
     │     │
-    │     └── SetlistSong ──── Setlist ──── GigSetlist ──── Gig
-    │                              │                          │
-    │                              └── SetlistPerformer       ├── GigAttendee
-    │                                       │                 ├── GigSong
-    │                                       │                 └── GigMedia
+    │     ├── PracticeSession
+    │     └── SetlistSong ──── Setlist ──── GigSetlist ──── Gig ◄──── Venue
+    │           │                  │                          │
+    │           └── SetlistSongNote└── SetlistPerformer       ├── GigAttendee
+    │               (per-user)              │                 ├── GigSong
+    │                                       │                 ├── GigMedia
+    │                                       │                 ├── GigComment
+    │                                       │                 ├── GigChannelPost (tentative gig cards)
+    │                                       │                 └── StagePlot
     │                                       ▼
     ├── BandMember ◄─────────────── InstrumentStint
     │
@@ -130,7 +155,13 @@ Workspace
     │
     ├── MemberAvailability
     │
-    └── Recording
+    ├── Recording
+    │
+    ├── BandKitty ──────────── KittyTransaction
+    │
+    ├── Achievement awards (MemberAchievement, BandAchievement)
+    │
+    └── Website & bookings (WebsiteApiToken, SongRequest, ContactSubmission, BookingRequest)
 ```
 
 ### Key Relationships
@@ -145,6 +176,11 @@ Workspace
 | Gig → Setlists | Gigs can have multiple setlists (multi-set support) |
 | BandMember → InstrumentStint | Track instrument history over time |
 | BandMember ↔ User | Optional link between band members and user accounts |
+| Gig → Venue | Optional link to a shared venue record (free-text `venue`/`address` still supported) |
+| Gig status | `PENDING` = tentative (admin confirms or rejects), then `SCHEDULED` → `COMPLETED` / `CANCELLED` |
+| Gig → visibility | `isPersonal` limits a gig and its comments to the creator + admins; `isPublic` exposes a public show page |
+| Workspace → Plan | Per-workspace FREE/PRO (`plan`, `planExpiresAt`), limits in `server/src/lib/planLimits.js` |
+| User → Preferences | `User.preferences` (Json) holds UI settings synced across devices |
 
 ### Permission Model
 
@@ -154,17 +190,23 @@ Workspace
     ├── ADMIN
     │   ├── Manage members (invite, remove, change roles)
     │   ├── Delete channels
-    │   ├── Manage locked gigs
-    │   ├── Create announcements
+    │   ├── Manage locked gigs; confirm/reject tentative gigs
+    │   ├── Create announcements and band members
+    │   ├── Workspace settings, kitty settings, iCal token, .ics import
+    │   ├── Band website, booking inbox, subscription activation
+    │   ├── Delete any event comment
     │   └── Regenerate timeline
     │
     └── MEMBER
         ├── Create channels
         ├── Send messages
-        ├── Manage songs, setlists, gigs
+        ├── Manage songs, setlists, gigs (incl. creating tentative gigs)
+        ├── Comment on events (edit own comments)
         ├── Update own profile
-        └── Set own availability
+        └── Set own availability and attendance
 ```
+
+System admins (`User.isSystemAdmin`) are a separate, platform-wide role for the standalone `/admin` dashboard and `/api/admin/*`. Neither role implies the other.
 
 ---
 
@@ -211,10 +253,27 @@ BandChat uses short-lived access tokens with refresh tokens for security:
 
 | Token | Lifetime | Storage | Purpose |
 |-------|----------|---------|---------|
-| Access Token | 15 minutes | Memory/localStorage | API authentication |
-| Refresh Token | 7 days | httpOnly cookie / localStorage | Obtain new access tokens |
+| Access Token | 1 hour | Memory (web) / SecureStore (mobile) | API authentication |
+| Refresh Token | 14 days | httpOnly cookie + `sessionStorage` fallback (web) / SecureStore (mobile) | Obtain new access tokens |
 
-### Google OAuth Flow
+The web `sessionStorage` copy exists because the client (Vercel) and API (Railway) are on different sites, so browsers often block the refresh cookie as third-party.
+
+### Refresh Rotation and Deduplication
+
+Refresh tokens are **single-use with no grace period**: `POST /api/auth/refresh` deletes the presented token and issues a new one. Two refreshes racing on the same token means the loser gets `401 "Refresh token has been revoked"`, which both clients treat as a real logout.
+
+- **Single-flight refresh**: both `client/src/services/api.js` and `mobile/src/services/api.js` share one in-flight `_refreshPromise` inside `refreshAccessToken()`. All callers (401 retry, socket `connect_error`, app resume) go through it; never call the underlying refresh directly or add caller-side locks.
+- **Cross-tab sync (web)**: `ApiService` broadcasts every `setTokens()`/`clearTokens()` over `BroadcastChannel('bandchat-auth')` so other open tabs adopt the rotated token instead of later presenting a revoked one.
+- **Known gaps**: web and mobile can still race each other, and a tab reopened after other tabs rotated the token is out of luck. The full fix is a short server-side reuse-grace window (needs a schema change).
+- Server restarts (each Railway deploy) drop every socket at once; the reconnect storm is when these races show up.
+
+### Signup Protection
+
+Email/password signup requires a Cloudflare Turnstile token (web widget, mobile `TurnstileModal`), verified by `server/src/lib/turnstile.js`. Verification is skipped when `TURNSTILE_SECRET_KEY` is unset.
+
+### Google / Apple OAuth Flow
+
+Google uses the flow below (`POST /auth/google`). Sign in with Apple follows the same shape via `POST /auth/apple`, verifying the identity token against Apple's JWKS.
 
 ```
 Client                    Server                    Google
@@ -282,12 +341,16 @@ Client                    Server                    Google
 |-------|-----------|---------|---------|
 | `message:new` | Server→Client | Message object | New message created |
 | `message:updated` | Server→Client | Message object | Message edited |
-| `message:deleted` | Server→Client | `{messageId}` | Message deleted |
+| `message:deleted` | Server→Client | `{messageId, channelId, parentId}` | Message deleted |
 | `typing:start` | Both | `{channelId, user}` | User typing |
 | `typing:stop` | Both | `{channelId, userId}` | User stopped |
 | `gig:created` | Server→Client | Gig object | New gig |
 | `reaction:added` | Server→Client | Reaction object | Emoji added |
 | `mention` | Server→Client | `{messageId, channelId}` | User @mentioned |
+| `preferences:updated` | Server→Client | preferences patch | Synced settings changed on another device |
+| `badge:update` | Server→Client | `{count}` | App-icon unread count changed |
+
+Per-user events (mentions, read state, preferences, badge counts, personal-gig updates) go to a `user:{id}` room that every socket joins on connect. The server caps each user at 5 concurrent sockets and rate-limits client events per user. `TECHNICAL.md` lists every event.
 
 ---
 
@@ -334,9 +397,13 @@ router.get('/resource/:id',
 **Error:**
 ```json
 {
-  "error": "Human-readable message"
+  "error": "Human-readable message",
+  "code": "OPTIONAL_MACHINE_CODE",
+  "requestId": "..."
 }
 ```
+
+New routes throw `ApiError` inside `asyncHandler` (`server/src/lib/apiError.js`); the global handler in `app.js` formats the body and attaches the `requestId` from `middleware/requestId.js`. Older routes still use inline `try/catch` returning `{ error }`.
 
 **Paginated:**
 ```json
@@ -347,6 +414,8 @@ router.get('/resource/:id',
 }
 ```
 
+The cursor is the UUID of the oldest loaded message (validated with `isValidUUID()`). For jump-to-message, `GET /api/messages/channel/:id/around/:messageId` returns an anchored window with `hasMoreBefore` / `hasMoreAfter`; `?side=after` pages forward. Clients track `hasNewer` while the window doesn't reach the present, hold incoming `message:new` events until caught up, and show a "Jump to latest" pill. `/api/messages/*` responses are sent with `Cache-Control: no-store`.
+
 ---
 
 ## Frontend Architecture
@@ -354,33 +423,38 @@ router.get('/resource/:id',
 ### Component Hierarchy
 
 ```
-App
-├── AuthProvider (context)
-│   ├── SocketProvider (context)
-│   │   ├── ThemeProvider (context)
-│   │   │   └── Routes
-│   │   │       ├── PublicRoute
-│   │   │       │   ├── Login
-│   │   │       │   └── Signup
-│   │   │       │
-│   │   │       └── PrivateRoute
-│   │   │           └── WorkspaceView
-│   │   │               ├── Sidebar
-│   │   │               │   ├── ChannelList
-│   │   │               │   ├── DMList
-│   │   │               │   └── Settings
-│   │   │               │
-│   │   │               ├── ChannelView
-│   │   │               │   ├── MessageList
-│   │   │               │   └── MessageInput
-│   │   │               │
-│   │   │               ├── ThreadView
-│   │   │               │
-│   │   │               └── BandFeatures
-│   │   │                   ├── SongList
-│   │   │                   ├── SetlistBuilder
-│   │   │                   ├── GigCalendar
-│   │   │                   └── ...
+ErrorBoundary
+└── GoogleOAuthProvider
+    └── BrowserRouter
+        └── ThemeProvider (context)
+            └── AuthProvider (context)
+                └── SocketProvider (context)
+                    └── ToastProvider (context)
+                        └── App (Routes)
+                            ├── PublicRoute
+                            │   ├── Login
+                            │   └── Signup
+                            │
+                            ├── Public pages (no auth)
+                            │   ├── ShowPage      (/show/:gigId)
+                            │   └── BookingForm   (/book/:slug)
+                            │
+                            └── PrivateRoute
+                                └── WorkspaceView
+                                    ├── Sidebar (channels, DMs, band menu)
+                                    │   └── SettingsModal
+                                    │
+                                    ├── ChannelView
+                                    │   ├── MessageList
+                                    │   └── MessageInput
+                                    │
+                                    ├── ThreadView
+                                    │
+                                    └── BandFeatures
+                                        ├── SongList
+                                        ├── SetlistBuilder
+                                        ├── GigCalendar
+                                        └── ...
 ```
 
 ### Component Quick Reference
@@ -435,6 +509,12 @@ Visual layout of the main workspace screen:
 | Contacts | `ContactsList.jsx` | Venues, promoters, contacts |
 | Band kitty | `BandKitty.jsx` | Shared band finances |
 | Announcements | `AnnouncementsList.jsx` | Pinned announcements |
+| Venues | `VenueList.jsx` / `VenueForm.jsx` | Shared venue records |
+| Stage plots | `StagePlotCreator.jsx` | Drag-and-drop stage plot editor |
+| Booking inbox | `BookingInbox.jsx` | Requests from the public booking form (web only) |
+| Live mode | `LiveMode.jsx` | On-stage setlist view |
+| Practice | `PracticeDashboard.jsx` | Practice tracker with streaks |
+| Website | `WebsiteTab.jsx` (in Settings) | Band website config and deploy |
 
 **Auth Components:**
 
@@ -451,7 +531,9 @@ Visual layout of the main workspace screen:
 |-------|----------|---------|
 | Auth state | AuthContext | User, tokens, login/logout |
 | Socket | SocketContext | Connection, event handlers |
-| Theme | ThemeContext | Color theme preference |
+| Theme | ThemeContext | Color theme + auto/light/dark mode (synced via userPreferences) |
+| Synced preferences | `services/userPreferences.js` | Account-level UI settings stored in `User.preferences`, live-updated via `preferences:updated` |
+| Local UI state | `services/storage.js` | Device-only persisted state (wrapped `localStorage`, never throws) |
 | Workspace data | WorkspaceView state | Current workspace, channels |
 | Messages | ChannelView state | Current channel messages |
 | UI state | Component state | Modals, forms, loading |
@@ -480,34 +562,57 @@ const loadData = async () => {
 };
 ```
 
+Persistent UI state always goes through the storage wrappers (`services/storage.js` on web, `getUiState`/`setUiState` on mobile), never raw `localStorage`/`AsyncStorage`: Safari private mode throws on `setItem`, and one unwrapped throw blanks the screen via the error boundary.
+
+### Mobile App
+
+The mobile app mirrors the web architecture (contexts for auth, socket, theme, toast; an `ApiService` with the same refresh rules) with a few additions:
+
+- **API cache**: in-memory TTL cache in `mobile/src/services/api.js`, invalidated on mutations.
+- **Local SQLite** (`DatabaseContext` + `services/database.js`): a per-user database that caches channels, messages, songs, gigs and members. `socketSyncHandler.js` writes socket events into it, the channel screen renders cached messages before the network responds, and messages sent offline are queued (`syncQueue.js`) and replayed through the normal REST endpoints on reconnect. The app keeps working via the API if the database fails to open. See `SYNC-SPEC.md`.
+- **Synced preferences**: `services/userPreferences.js` mirrors the web module; `ThemeContext` exposes `modeSetting` (what the user picked: `auto`/`light`/`dark`) and the resolved `mode`.
+- **Platform plumbing**: `react-native-keyboard-controller` for keyboard avoidance, `useDiscardChangesGuard` for unsaved-edit protection on back gestures, `audioPlaybackCoordinator` so only one audio player plays at a time, and `emojiFrequency` (shared storage shape with web) for most-used emoji ordering.
+- **iPad**: split view (channel list + channel) when `useLayout().isSplitView`.
+
 ---
 
 ## Security
 
 ### Authentication
-- Passwords hashed with bcrypt (10 rounds)
-- JWT with RS256 or HS256 signing
-- Refresh token rotation
-- Session revocation support
+- Passwords hashed with bcrypt (12 rounds)
+- JWT with HS256 signing; production refuses to start with a missing, short or common `JWT_SECRET`/`JWT_REFRESH_SECRET`
+- Single-use refresh token rotation, stored as SHA-256 hashes
+- Session revocation support (logout, logout-all, password reset revokes all sessions)
+- Cloudflare Turnstile on signup
 
 ### Authorization
 - Workspace membership verified on each request
-- Admin-only actions explicitly checked
+- Admin-only actions explicitly checked (`isWorkspaceAdmin`); platform admin routes behind `isSystemAdmin`
 - Channel privacy enforced
+- Personal gigs and their comments restricted to the creator + admins
 
 ### Input Validation
-- Request body validation in routes
+- Request body validation in routes (`checkText()` / `TEXT_LIMITS`, `isValidUUID()` in `server/src/lib/validators.js`)
 - Prisma prevents SQL injection
-- File uploads restricted to images
+- File uploads validated by magic bytes with MIME-derived extensions; size limits per type (images 15MB, audio/video 500MB, documents 10MB) and per-workspace storage quotas
+- Synced preferences guarded against prototype pollution, deep nesting and oversize payloads
 
 ### Rate Limiting
-- General API: 100 req/15min per IP
-- Auth endpoints: 5 req/15min per IP
+- General API: 5000 req/15min per user (JWT decoded inline in `userKey()`), falling back to IP; OPTIONS preflights skipped
+- Auth endpoints: 10 req/15min
+- Refresh: 10/min
 - Message sending: 30/min per user
+- Uploads, link previews, search, exports, imports, public forms and website deploys have their own limiters (see `TECHNICAL.md`)
+- Socket events rate-limited per user per event
 
-### CORS
-- Origins explicitly whitelisted
+### CORS and Headers
+- Origins explicitly whitelisted (`CLIENT_URL`)
 - Credentials allowed for cookies
+- Helmet CSP on the API; the web client's CSP is set in `client/vercel.json`
+- Every request gets a request ID, returned in error bodies
+
+### Audit
+- Security-relevant actions are recorded in `AuditLog` via `logAudit()` (`server/src/lib/audit.js`), viewable in the system admin dashboard
 
 ---
 
@@ -515,61 +620,70 @@ const loadData = async () => {
 
 ### Database
 - Indexes on frequently queried columns
-- Pagination for message lists (cursor-based)
+- Pagination for message lists (cursor-based), plus anchored windows for jump-to-message
 - Eager loading where appropriate (Prisma `include`)
+- Unread badge count computed in one raw SQL query (`server/src/lib/unreadCount.js`)
 
 ### Real-time
 - Room-based Socket.IO (not broadcast to all)
 - Typing indicators throttled
 - Connection authentication once
+- 1MB max payload, max 5 sockets per user
 
 ### Frontend
-- Code splitting via React Router
+- Code splitting: auth, legal, public and workspace routes lazy-loaded via `lazyRetry()` in `App.jsx`
+- Message rows memoized (`MessageRow` with primitive props + memoized `ctx`); no DOM cap on loaded messages
+- Server-generated 400px thumbnails for images
 - Image lazy loading
 - Tailwind CSS purging for production
 
 ### Caching
 - Mobile API: In-memory TTL cache with auto-invalidation on mutations
-- Workspace membership (short TTL)
-- Song metadata after enrichment
+- Mobile SQLite cache for instant channel loads and offline reads
+- Song metadata enriched once in the background and stored on the song
 - Static assets via CDN (Cloudflare R2)
+- `/api/messages/*` deliberately uncached (`Cache-Control: no-store`)
 
 ---
 
 ## Deployment Architecture
 
-### Production (Railway)
+### Production (Vercel + Railway)
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                       Railway                            │
-│                                                          │
-│  ┌──────────────┐     ┌──────────────┐                  │
-│  │   Frontend   │     │   Backend    │                  │
-│  │   (Static)   │────►│   (Node.js)  │                  │
-│  │              │     │              │                  │
-│  └──────────────┘     └──────┬───────┘                  │
-│                              │                          │
-│                              ▼                          │
-│                    ┌──────────────┐                     │
-│                    │  PostgreSQL  │                     │
-│                    │  (Railway)   │                     │
-│                    └──────────────┘                     │
-│                                                          │
-└─────────────────────────────────────────────────────────┘
-           │                    │
-           ▼                    ▼
-    ┌─────────────┐      ┌─────────────┐
-    │Cloudflare R2│      │   Resend    │
-    │  (Storage)  │      │  (Emails)   │
-    └─────────────┘      └─────────────┘
+┌──────────────────┐      ┌──────────────────────────────────┐
+│      Vercel      │      │             Railway              │
+│                  │      │                                  │
+│  ┌────────────┐  │      │  ┌──────────────┐                │
+│  │  Frontend  │──┼──────┼─►│              │                │
+│  │  (Static)  │  │      │  │   Backend    │                │
+│  └────────────┘  │      │  │   (Node.js)  │                │
+│  ┌────────────┐  │      │  │              │                │
+│  │ Band sites │──┼──────┼─►│              │                │
+│  │ (per band) │  │      │  └──────┬───────┘                │
+│  └────────────┘  │      │         ▼                        │
+│                  │      │  ┌──────────────┐                │
+│                  │      │  │  PostgreSQL  │                │
+│                  │      │  └──────────────┘                │
+└──────────────────┘      └──────────────────────────────────┘
+                                   │                │
+                                   ▼                ▼
+                            ┌─────────────┐  ┌─────────────┐
+                            │Cloudflare R2│  │   Resend    │
+                            │  (Storage)  │  │  (Emails)   │
+                            └─────────────┘  └─────────────┘
 ```
+
+Both hosts auto-deploy from `main`. Mobile builds go through EAS Build. The server also runs background jobs: hourly refresh-token cleanup, a daily verified database backup to R2, and a daily purge of soft-deleted users/workspaces past their 30-day grace period.
 
 ### Environment Configuration
 
 See `.env.example` files for all configuration options. Key considerations:
 
 - `DATABASE_URL`: PostgreSQL connection string
-- `JWT_SECRET`: Use strong random value in production
+- `JWT_SECRET` / `JWT_REFRESH_SECRET`: at least 32 random characters; production won't start otherwise
 - `CLIENT_URL`: For CORS and email links
-- Optional services degrade gracefully if not configured
+- `R2_*`: Cloudflare R2 storage
+- Optional services (Resend, Turnstile, YouTube, website provisioning) degrade gracefully if not configured
+
+`TECHNICAL.md` has the full variable list for server, web and mobile.

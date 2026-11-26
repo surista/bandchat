@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -68,6 +68,7 @@ export default function PracticeDashboardScreen({ route }) {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
+  const hasDataRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [nextCursor, setNextCursor] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -79,11 +80,14 @@ export default function PracticeDashboardScreen({ route }) {
         api.getMyPractice(workspaceId),
         api.getPracticeSummary(workspaceId),
       ]);
+      hasDataRef.current = true;
+      setLoadError(null);
       setSessions(practiceData.sessions);
       setNextCursor(practiceData.nextCursor);
       setSummary(summaryData);
     } catch (err) {
-      setLoadError('Failed to load practice data');
+      // A failed refresh keeps whatever is already on screen.
+      if (!hasDataRef.current) setLoadError('Failed to load practice data');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -126,9 +130,9 @@ export default function PracticeDashboardScreen({ route }) {
             try {
               await api.deletePracticeSession(session.id);
               setSessions(prev => prev.filter(s => s.id !== session.id));
-              // Reload summary
-              const summaryData = await api.getPracticeSummary(workspaceId);
-              setSummary(summaryData);
+              // Reload summary — separately, so a failure here isn't
+              // reported as "Failed to delete" for a session that's gone.
+              api.getPracticeSummary(workspaceId).then(setSummary).catch(() => {});
             } catch (err) {
               Alert.alert('Error', 'Failed to delete session');
             }

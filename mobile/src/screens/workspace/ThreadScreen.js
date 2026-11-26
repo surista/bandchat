@@ -4,9 +4,13 @@ import {
   Text,
   FlatList,
   ActivityIndicator,
+  Alert,
   Keyboard,
+  Modal,
   Platform,
   StyleSheet,
+  TextInput,
+  TouchableOpacity,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useHeaderHeight } from '@react-navigation/elements';
@@ -27,6 +31,7 @@ import ErrorState from '../../components/ErrorState';
 import { useLayout } from '../../hooks/useLayout';
 import useMessageActions from '../../hooks/useMessageActions';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { successNotification, errorNotification, selectionFeedback } from '../../utils/haptics';
 
 export default function ThreadScreen({ navigation, route }) {
   const { parentMessage, channelId, workspaceId, highlightMessageId = null } = route.params;
@@ -82,14 +87,77 @@ export default function ThreadScreen({ navigation, route }) {
     return repliesRef.current.find(m => m.id === id);
   }, []);
 
+  // Saved (bookmarked) message ids, so the sheet can say Save vs Unsave.
+  const [savedMessageIds, setSavedMessageIds] = useState(new Set());
+  useEffect(() => {
+    if (!workspaceId) return;
+    api.getSavedMessages(workspaceId).then(saved => {
+      setSavedMessageIds(new Set(saved.map(s => s.messageId)));
+    }).catch(() => {});
+  }, [workspaceId]);
+
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [reportReason, setReportReason] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+
+  // The action sheet lists Save and Report for thread messages too, but this
+  // screen never supplied handlers for them — they closed the sheet and did
+  // nothing. Mirrors ChannelScreen's extraActions. Pinning is a channel-level
+  // feature with no thread UI, so that row is hidden instead (hiddenActions
+  // on the sheet below).
+  const extraActions = useMemo(() => ({
+    bookmark: (msg) => {
+      (async () => {
+        const wasSaved = savedMessageIds.has(msg.id);
+        try {
+          if (wasSaved) {
+            await api.unsaveMessage(msg.id);
+            setSavedMessageIds(prev => { const next = new Set(prev); next.delete(msg.id); return next; });
+            selectionFeedback();
+            toast.success('Removed from Saved Messages');
+          } else {
+            await api.saveMessage(msg.id);
+            setSavedMessageIds(prev => new Set([...prev, msg.id]));
+            successNotification();
+            toast.success('Saved');
+          }
+        } catch (err) {
+          errorNotification();
+          Alert.alert('Error', err.message || 'Failed to save/unsave message');
+        }
+      })();
+    },
+    report: () => { setReportReason(''); setShowReportModal(true); },
+  }), [savedMessageIds, toast]);
+
   const {
     actionMessage, showActions, showEmojiPicker, editingMessage, viewingImage,
     blockedDomains, linkActionUrl, reactionUsers,
-    setShowActions, setShowEmojiPicker, setViewingImage, setLinkActionUrl,
+    setShowActions, setShowEmojiPicker, setViewingImage, setLinkActionUrl, setActionMessage,
     handleLongPress, handleAction, handleAddReaction, handleSendEdit,
     handleCancelEdit, handleReactionPress, handleReactionLongPress, closeReactionUsers,
     handleImagePress, handleTogglePreview, handleLinkLongPress, toggleBlockedDomain,
-  } = useMessageActions({ findMessage, workspaceId, channelId });
+  } = useMessageActions({ findMessage, extraActions, workspaceId, channelId });
+
+  const handleSubmitReport = useCallback(async () => {
+    if (!reportReason.trim() || !actionMessage) return;
+    setReportSubmitting(true);
+    try {
+      await api.reportMessage(actionMessage.id, reportReason.trim());
+      setShowReportModal(false);
+      setActionMessage(null);
+      Alert.alert('Report Submitted', "We'll review it shortly. Thank you.");
+    } catch (err) {
+      if (err.message?.includes('already reported')) {
+        Alert.alert('Already Reported', "You've already reported this message.");
+        setShowReportModal(false);
+      } else {
+        Alert.alert('Error', 'Failed to submit report. Please try again.');
+      }
+    } finally {
+      setReportSubmitting(false);
+    }
+  }, [actionMessage, reportReason, setActionMessage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -100,7 +168,9 @@ export default function ThreadScreen({ navigation, route }) {
         const data = await api.getReplies(parentMessage.id);
         if (cancelled) return;
         setReplies(data.replies || []);
-        await api.markThreadRead(parentMessage.id);
+        // Fire-and-forget, outside the load path: a failed read receipt must
+        // not replace replies that loaded fine with "Couldn't load thread".
+        api.markThreadRead(parentMessage.id).catch(() => {});
       } catch (err) {
         if (!cancelled) setLoadError('Failed to load replies');
       } finally {
@@ -388,7 +458,7 @@ export default function ThreadScreen({ navigation, route }) {
       try {
         const data = await api.getReplies(parentMessage.id);
         setReplies(data.replies || []);
-        await api.markThreadRead(parentMessage.id);
+        api.markThreadRead(parentMessage.id).catch(() => {});
       } catch (err) {
         setLoadError('Failed to load replies');
       } finally {
@@ -460,7 +530,9 @@ export default function ThreadScreen({ navigation, route }) {
         onAction={handleAction}
         onQuickReaction={handleAddReaction}
         isOwnMessage={actionMessage?.author?.id === user?.id}
+        isBookmarked={actionMessage ? savedMessageIds.has(actionMessage.id) : false}
         hideReply
+        hiddenActions={THREAD_HIDDEN_ACTIONS}
         hasImageAttachment={actionMessage?.attachments?.some(a => a.type === 'IMAGE')}
         hasVideoAttachment={actionMessage?.attachments?.some(a => a.type === 'VIDEO')}
       />
@@ -504,11 +576,90 @@ export default function ThreadScreen({ navigation, route }) {
         })()}
       />
       </View>
+
+      {/* Report Message Modal — same flow as ChannelScreen's */}
+      <Modal
+        visible={showReportModal}
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setShowReportModal(false)}
+      >
+        <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
+          <View
+            style={[styles.modalContent, { backgroundColor: colors.modalBg || colors.bgSecondary }]}
+            accessibilityViewIsModal
+            onAccessibilityEscape={() => setShowReportModal(false)}
+          >
+            <Text style={[styles.modalTitle, { color: colors.textPrimary }]} accessibilityRole="header" maxFontSizeMultiplier={1.6}>Report Message</Text>
+            <Text style={[styles.modalSubtitle, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.6}>
+              Why are you reporting this message?
+            </Text>
+            <TextInput
+              style={[styles.reportInput, { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.bgTertiary }]}
+              placeholder="Reason for reporting..."
+              placeholderTextColor={colors.textSecondary}
+              value={reportReason}
+              onChangeText={setReportReason}
+              multiline
+              maxLength={500}
+              autoFocus={Platform.OS === 'ios'}
+              accessibilityLabel="Reason for reporting"
+            />
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.bgTertiary }]}
+                onPress={() => { setShowReportModal(false); setActionMessage(null); }}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel report"
+              >
+                <Text style={{ color: colors.textPrimary }} maxFontSizeMultiplier={1.5}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.error || '#dc2626', opacity: (reportSubmitting || !reportReason.trim()) ? 0.5 : 1 }]}
+                onPress={handleSubmitReport}
+                disabled={reportSubmitting || !reportReason.trim()}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: reportSubmitting || !reportReason.trim() }}
+                accessibilityLabel={reportSubmitting ? 'Submitting report' : 'Submit report'}
+              >
+                <Text style={{ color: colors.errorText || '#fff', fontWeight: '600' }} maxFontSizeMultiplier={1.5}>
+                  {reportSubmitting ? 'Submitting...' : 'Report'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
 
+// Actions the message sheet offers that have no meaning inside a thread.
+const THREAD_HIDDEN_ACTIONS = ['pin'];
+
 const styles = StyleSheet.create({
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalContent: { width: '100%', maxWidth: 500, borderRadius: 12, padding: 20 },
+  modalTitle: { fontSize: 18, fontWeight: '700', marginBottom: 4 },
+  modalSubtitle: { fontSize: 14, marginBottom: 12 },
+  reportInput: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 15,
+    minHeight: 80,
+    textAlignVertical: 'top',
+    marginBottom: 16,
+  },
+  modalButtons: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
+  modalButton: { paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8, alignItems: 'center' },
   container: {
     flex: 1,
   },

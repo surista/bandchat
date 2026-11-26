@@ -3,7 +3,7 @@ import { authenticate, isWorkspaceMember } from '../middleware/auth.js';
 import { apiLimiter } from '../middleware/rateLimit.js';
 import prisma from '../lib/prisma.js';
 import { isAllowedUploadUrl } from '../lib/validateUrl.js';
-import { deleteFile, isR2Url } from '../lib/storage.js';
+import { deleteUploadedFiles } from '../lib/uploadRefs.js';
 import { safeDecrementStorage } from './uploads.js';
 import { isValidUUID, isValidRecordingType } from '../lib/validators.js';
 
@@ -325,10 +325,8 @@ router.delete('/:recordingId', authenticate, async (req, res) => {
     }
 
     // Clean up R2 file and decrement storage
-    if (isR2Url(recording.url)) {
-      try { await deleteFile(recording.url); } catch { /* best effort */ }
-    }
-    if (recording.size) {
+    const deletedUrls = await deleteUploadedFiles([recording.url]);
+    if (recording.size && deletedUrls.has(recording.url)) {
       await safeDecrementStorage(recording.workspaceId, recording.size).catch(() => {});
     }
 

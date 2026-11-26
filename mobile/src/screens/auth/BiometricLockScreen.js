@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Image, ActivityIndicator, Keyboard, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useAuth } from '../../context/AuthContext';
@@ -35,6 +35,25 @@ export default function BiometricLockScreen() {
     }
   }, [unlockApp]);
 
+  // The keyboard lives in its own window above the app — if the user was
+  // mid-message when the app locked, it would stay up over the lock screen.
+  useEffect(() => {
+    Keyboard.dismiss();
+  }, []);
+
+  // "Use Password" is a sign-out (there is no in-place password unlock), and
+  // signing out clears this device's offline data — so say so and confirm.
+  const confirmUsePassword = useCallback(() => {
+    Alert.alert(
+      'Sign out to use your password?',
+      'You will be signed out of BandChat on this device and will need to sign in again with your password.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign Out', style: 'destructive', onPress: logout },
+      ],
+    );
+  }, [logout]);
+
   useEffect(() => {
     // Small delay so the screen renders before the biometric prompt
     const timer = setTimeout(authenticate, 300);
@@ -46,7 +65,7 @@ export default function BiometricLockScreen() {
     // while locked. Only the inner content is width-capped on tablets (capping
     // the absolute-filled container itself pinned it to the left at 500dp and
     // left the rest of the app visible and tappable).
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }]} accessibilityViewIsModal>
       <View style={[styles.content, isTablet && styles.tabletContent]}>
         <Image
           source={require('../../../assets/icon.png')}
@@ -86,7 +105,7 @@ export default function BiometricLockScreen() {
 
         <TouchableOpacity
           style={[styles.fallbackButton, { borderColor: colors.border }]}
-          onPress={logout}
+          onPress={confirmUsePassword}
           activeOpacity={0.7}
           accessibilityRole="button"
           accessibilityLabel="Use password instead"

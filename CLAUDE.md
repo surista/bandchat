@@ -93,42 +93,45 @@ eas build --platform android --profile production # Build Android for Play Store
 bandchat/
 ├── client/                     # React web frontend
 │   ├── src/
-│   │   ├── components/         # 83 components across 9 subdirectories
+│   │   ├── components/         # 83 components across 11 subdirectories
 │   │   │   ├── auth/           # Login, Signup, GoogleSignInButton, ForgotPassword, ResetPassword, VerifyEmailChange
-│   │   │   ├── band/           # 22 components: Songs, Setlists, Calendar, Stats, Live Mode, Practice, etc.
+│   │   │   ├── band/           # 30 components: Songs, Setlists (+ print preview), Calendar, Stats, Live Mode, Practice, Booking Inbox, etc.
 │   │   │   ├── channels/       # Sidebar, ChannelView, ChannelMembersPanel, SettingsModal, PinnedMessages, NewMessage
-│   │   │   ├── common/         # 12 shared: ConfirmDialog, ContextMenu, ErrorBoundary, ImageLightbox, Modal, Skeleton, etc.
+│   │   │   ├── common/         # 14 shared: ConfirmDialog, ContextMenu, ErrorBoundary, ImageLightbox, Modal, Skeleton, WhatsNewModal, etc.
+│   │   │   ├── landing/        # LandingPage
 │   │   │   ├── legal/          # PrivacyPolicy, TermsOfService, Support
 │   │   │   ├── messages/       # MessageList, MessageInput, LinkPreviewCard, ReactionDisplay, ReactionPicker, SavedMessages
 │   │   │   ├── navigation/     # MobileNav
+│   │   │   ├── public/         # ShowPage (/show/:gigId), BookingForm (/book/:slug) — unauthenticated
 │   │   │   ├── threads/        # ThreadView
 │   │   │   └── workspaces/     # WorkspaceList, WorkspaceView, SlackImportWizard, OnboardingWizard, JoinWorkspace, WorkspaceImportWizard
 │   │   ├── context/            # AuthContext, SocketContext, ThemeContext, ToastContext
-│   │   ├── hooks/              # useLongPress, useOnlineStatus, useSwipeGesture
-│   │   ├── services/           # api, badge, haptic, nativeApp, nativePush, platform, push
+│   │   ├── hooks/              # useIsAdmin, useLongPress, useOnlineStatus, useSwipeGesture
+│   │   ├── services/           # api, badge, haptic, nativeApp, platform, push, storage, userPreferences
 │   │   └── styles/             # Tailwind CSS
 │   └── package.json
 ├── mobile/                     # Expo/React Native mobile app
 │   ├── src/
 │   │   ├── screens/            # 55 screens organized by feature
-│   │   ├── components/         # 18 shared: ActionSheet, Badge, DraggableList, EmojiPicker, MessageBubble, PressableRow, etc.
+│   │   ├── components/         # 21 shared: ActionSheet, Badge, DraggableList, EmojiPicker, MessageBubble, PressableRow, TurnstileModal, etc.
 │   │   ├── context/            # AuthContext, SocketContext, ThemeContext, ToastContext
-│   │   ├── services/           # ApiService (~1700 lines, with in-memory TTL cache)
-│   │   └── utils/              # 10 utilities: formatDate, haptics, parseMentions, urlSafety, buildSetlistHTML, prepareImageUpload, etc.
+│   │   ├── hooks/              # useDebounce, useDiscardChangesGuard, useLayout, useMessageActions
+│   │   ├── services/           # ApiService (~2000 lines, with in-memory TTL cache), SQLite database + sync queue, notifications, storage, userPreferences
+│   │   └── utils/              # 20 utilities: formatDate, haptics, parseMentions, urlSafety, buildSetlistHTML, prepareImageUpload, emojiFrequency, audioPlaybackCoordinator, touchTarget, etc.
 │   ├── app.config.js           # Expo config with permissions
 │   ├── eas.json                # EAS Build profiles (dev/preview/production)
 │   └── package.json
 ├── server/                     # Express backend
 │   ├── src/
-│   │   ├── routes/             # 33 route modules
+│   │   ├── routes/             # 36 route modules
 │   │   ├── middleware/         # auth.js (JWT + role checks), rateLimit.js (per-route), requestId.js
 │   │   ├── admin/              # System admin dashboard (standalone HTML/CSS/JS, not bundled)
-│   │   ├── services/           # 8 services: backup, itunes, youtube, spotify, deezer, songbpm-scraper, slackTextConverter, slackEmojiMap
+│   │   ├── services/           # 10 services: backup, itunes, youtube, spotify, deezer, songbpm-scraper, slackTextConverter, slackEmojiMap, calendarConflicts, websiteDeployment
 │   │   ├── socket/             # handlers.js — real-time event handlers
 │   │   ├── scripts/            # CLI utilities: import-slack, seed-test-workspace, generate-slack-mapping, etc.
-│   │   └── lib/                # 7 modules: prisma (with soft-delete middleware), storage (R2), validateUrl, validators, planLimits, revenuecat, icsParser
+│   │   └── lib/                # 11 modules: prisma (with soft-delete middleware), storage (R2), validateUrl, validators, planLimits, revenuecat, icsParser, apiError, audit, turnstile, unreadCount
 │   ├── prisma/
-│   │   └── schema.prisma       # Database schema (56 models, 8 enums)
+│   │   └── schema.prisma       # Database schema (57 models, 8 enums)
 │   └── package.json
 ├── CLAUDE.md                   # AI assistant instructions (this file)
 ├── CHANGELOG.md                # Version history
@@ -150,11 +153,12 @@ bandchat/
 - Ionicons (`@expo/vector-icons`) for all UI icons — use outline variant for default state, filled for selected/active
 - Expo Calendar, Contacts, Haptics, Notifications, Image Picker
 - RevenueCat (`react-native-purchases`) for in-app subscriptions
+- `react-native-keyboard-controller` for keyboard avoidance (see Development Notes)
 - EAS Build for iOS/Android
 
 **Server:**
 - Express 4 / Node.js
-- Prisma ORM with PostgreSQL (56 models, 8 enums)
+- Prisma ORM with PostgreSQL (57 models, 8 enums)
 - Socket.IO (real-time messaging)
 - JWT Authentication (access tokens + httpOnly cookie refresh tokens)
 - Cloudflare R2 (file uploads via @aws-sdk/client-s3, with magic byte validation and MIME-based extensions)
@@ -162,36 +166,39 @@ bandchat/
 - Resend (transactional email)
 - Sharp (server-side image thumbnails)
 - cookie-parser, Helmet + CSP, rate limiting (per-route: auth, refresh, admin)
+- Cloudflare Turnstile (signup bot protection)
 - JWT secret strength validation at startup
 - Socket.IO hardening (maxHttpBufferSize, payload validation, connection limiting, room eviction)
 
-### Database Schema (56 models)
+### Database Schema (57 models)
 
 **Core:** User, RefreshToken, Workspace, WorkspaceMember, Channel, ChannelGroup, ChannelMember
 **Messaging:** Message, Attachment, Reaction, ThreadRead, PinnedMessage, SavedMessage, PushSubscription, ExpoPushToken, Mention
 **Music:** Song, SongAttachment, Setlist, SetlistSong, SetlistSongNote (per-user personal annotations on a setlist song), SetlistPerformer, Medley, MedleySong, Recording
-**Gigs:** Gig, GigAttendee, GigSetlist, GigMedia, GigSong, GigComment
+**Gigs:** Gig, GigAttendee, GigSetlist, GigMedia, GigSong, GigComment, GigChannelPost (tentative-gig announcement cards)
 **People:** BandMember, InstrumentStint, MemberAvailability, Contact, BlockedUser, Venue
 **Community:** Announcement, AnnouncementAcknowledgment, Poll, PollOption, PollVote, TimelineEvent
 **Achievements:** Achievement, MemberAchievement, BandAchievement
 **Finance:** BandKitty, KittyTransaction
 **Stage Plots:** StagePlot
-**Website:** SongRequest, ContactSubmission, WebsiteApiToken
+**Website:** SongRequest, ContactSubmission, WebsiteApiToken, BookingRequest
 **Platform:** AuditLog, Report, PracticeSession
 
 **Enums:** Role, AttachmentType, SetlistItemType, GigType, GigStatus, AttendeeStatus, AvailabilityStatus, KittyTransactionType
 
 ### Key Features
-- Real-time messaging with channels, DMs, threads, reactions, voice messages, and saved messages (bookmarks)
+- Real-time messaging with channels, DMs, threads (optional "expand replies inline"), reactions, voice messages, and saved messages (bookmarks)
+- Jump-to-message from search, Activity, All Messages and deep links, with bidirectional paging and a "Jump to latest" pill
 - File/image (15MB, iPhone HEIC auto-transcoded to JPEG)/audio (500MB)/video (500MB) sharing with auto-generated thumbnails, link previews (dismissible by author), and photo gallery (up to 5 attachments per message)
 - Stage plot editor with drag-and-drop equipment icons, text labels, and PDF export (web + mobile)
 - Song repertoire with bulk import, async metadata enrichment (iTunes/Spotify/Deezer/YouTube/SongBPM), and lyrics
-- Drag-and-drop setlist builder with MC sections, medleys, and PDF export
+- Drag-and-drop setlist builder with MC sections, medleys, PDF/Word export, and a print preview with adjustable font size
 - Calendar for gigs/rehearsals with device calendar sync, iCal feed, and optional time fields (sound check, doors, stage)
 - Event comments (any workspace member posts, authors edit their own, admins can delete any; personal events restrict comment visibility to creator + admins; real-time via Socket.IO with push notifications)
 - Comment count badges surface on calendar rows, list cards, and the upcoming-event banner
 - Upcoming event banner with pinned Calendar shortcut in sidebar
 - Gig attendance tracking, completion, history, and live mode
+- Tentative gigs: announced as cards to chosen channels, then confirmed or rejected by an admin
 - Practice tracker with streaks and timezone-aware calculations
 - Band member timeline, availability, and achievements
 - Band kitty (shared finances), contacts, announcements (with expiry), polls
@@ -201,10 +208,11 @@ bandchat/
 - Account deletion, data export, workspace export
 - Per-workspace subscriptions (FREE/PRO) via RevenueCat
 - Onboarding wizard for new workspaces
-- System admin dashboard with user/workspace management, storage, backups, and deleted items
+- System admin dashboard with paginated user/workspace management (last-login column, bulk soft-delete), storage, backups, and deleted items
+- Cloudflare Turnstile CAPTCHA on signup (web + mobile)
 
-### Server Routes (33 modules)
-achievements, admin, announcements, auth, availability, bandMembers, blocks, channelGroups, channels, contacts, gigs, kitty, linkPreview, medleys, messages, polls, practice, push, recordings, reports, setlists, slackImport, songs, stagePlots, subscriptions, suggestions, sync, timeline, uploads, venues, website, workspaceImport, workspaces
+### Server Routes (36 modules)
+achievements, admin, announcements, auth, availability, bandMembers, blocks, bookingRequests, channelGroups, channels, contacts, gigs, kitty, linkPreview, medleys, messages, polls, practice, preferences, push, recordings, reports, setlists, shows, slackImport, songs, stagePlots, subscriptions, suggestions, sync, timeline, uploads, venues, website, workspaceImport, workspaces
 
 ### Server Background Jobs
 - **Token cleanup** — Expired refresh tokens purged every hour
@@ -221,6 +229,9 @@ See README.md for full list. Required:
 - `GOOGLE_CLIENT_ID`
 - `RESEND_API_KEY` - Transactional email
 - `REVENUECAT_SECRET_KEY` / `REVENUECAT_WEBHOOK_SECRET` - RevenueCat subscriptions
+
+Optional:
+- `TURNSTILE_SECRET_KEY` (server) + `VITE_TURNSTILE_SITE_KEY` (web) / `EXPO_PUBLIC_TURNSTILE_SITE_KEY` (mobile) - Cloudflare Turnstile on signup. Verification is a no-op while the server key is unset (`server/src/lib/turnstile.js`), so signup never breaks over missing config.
 
 Legacy (still accepted for existing URLs): `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_UPLOAD_PRESET`
 
@@ -341,6 +352,10 @@ BandChat has two distinct admin concepts:
 - Message rendering: `MessageList` renders all loaded messages — no DOM cap. The earlier 150-message cap (removed in v1.06.60) silently dropped older paginated messages because `slice(-150)` always cuts from the start. If perf becomes an issue at extreme channel sizes (~5,000+ messages), introduce proper windowed virtualization (`react-window` / `react-virtuoso`) that respects scroll position. Do NOT reintroduce a naive "keep latest N" cap — it's worse than no cap because it actively breaks scroll-back correctness.
 - **`MessageList` row memoization (shipped v1.06.71):** `MessageRow` is a memoized component at module scope. Per-row state is passed as primitives (`isPinned: boolean`, `isSaved: boolean`, `isEditing: boolean`, etc.) so `React.memo`'s default shallow comparison short-circuits unchanged rows. Handlers + reference data are bundled into a `ctx` object memoized at the parent. Socket handlers in `ChannelView` use `prev.map(m => m.id === id ? {...m, ...} : m)` so unchanged messages keep their object reference, which is what makes the memo bypass kick in. **If you add new state/handlers to MessageList that the row uses, add them to `ctx` (and its useMemo deps) and useCallback the handler — otherwise you'll silently bust the memo and reintroduce the re-render storm.** If you ever add per-row state that changes frequently (e.g. typing animations), pass it inline as a primitive prop, not via ctx.
 - Message pagination: cursor is the message id (UUID, 36 chars) of the oldest visible message. Server validates with `isValidUUID()` from `server/src/lib/validators.js` — never with a length range. `ChannelView` triggers `loadMoreMessages` from BOTH an `IntersectionObserver` AND a scroll listener (`scrollTop < 100`); the latter is the actual workhorse — observer alone is unreliable because it only fires on enter and won't retry after a transient failure.
+- **Don't emit `channel:leave` when a channel view unmounts** (mobile `ChannelScreen.js`, web `ChannelView.jsx`). The server joins every channel room on connect and broadcasts `message:new` / `message:reply` only to those rooms, so leaving on unmount silenced unread badges, All Messages and Activity for every channel visited in the session.
+- **Offline text messages have exactly one sender: the SQLite sync queue** (`mobile/src/services/syncQueue.js`, flushed by `SocketContext` on connect). Don't also send them from a screen — two flushers posted every offline message twice. The queued bubble keeps `pending: true` so the socket echo can replace it.
+- **`<ActionSheet>` calls `onClose` before the chosen action's `onPress`.** An action that opens a follow-up modal must not rely on state that `onClose` clears (this broke admin Remove / Reset Password).
+- **Money input:** parse with `parseAmount()` (`mobile/src/utils/parseAmount.js`), never `parseFloat` — it stops at a comma, which is the decimal key on iOS in many regions.
 - **Anchored message windows (jump-to-message):** a deep link to an older message loads `GET /messages/channel/:id/around/:messageId`, which returns a window that may not reach the present (`hasMoreAfter`). Both `ChannelView.jsx` and mobile `ChannelScreen.js` then track `hasNewer` (+ refs for the once-registered socket handlers): newer pages load on scroll-down via the same endpoint with `?side=after`, incoming `message:new` events are *held* (not appended — that would sit after a silent gap) and merged once caught up, reconnect skips its latest-page refetch/merge, sending first jumps to latest, and a "Jump to latest" pill is shown. Any code that replaces the message list wholesale must bump `listGenerationRef` so in-flight page fetches for the old list are dropped. Don't append to `messages` from a new code path without checking `hasNewerRef`.
 - HTTP caching on `/api/messages/*`: a `router.use` middleware sets `Cache-Control: no-store` on every response. Required because the data mutates constantly and Express's default `ETag` revalidation caused 304 cache poisoning during the 2026-04-25 rate-limit incident — empty bodies got cached and the client's `hasMore` stuck at `false` permanently. Don't remove this header without a virtualization/pagination redesign.
 - Rate limiter: `apiLimiter` runs as `app.use('/api', apiLimiter)` BEFORE per-route `authenticate`, so it can't read `req.user` at limiter time. To get per-user buckets it decodes the JWT inline via `userKey()` in `server/src/middleware/rateLimit.js` (validates `JWT_SECRET`/HS256, returns `u:<userId>` or falls back to `req.ip` for anonymous endpoints). Cap is 5000/15min/user; OPTIONS preflights are skipped.

@@ -7,6 +7,9 @@ jest.mock('react-native', () => ({
   Text: 'Text',
   TouchableOpacity: 'TouchableOpacity',
   StyleSheet: { create: (s) => s },
+  // utils/touchTarget.js (imported by ToastContext) reads Platform.OS at load.
+  Platform: { OS: 'ios' },
+  AccessibilityInfo: { announceForAccessibility: jest.fn() },
   Animated: {
     View: 'Animated.View',
     Value: jest.fn(() => ({

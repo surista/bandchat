@@ -22,8 +22,10 @@ import { useHeaderHeight } from '@react-navigation/elements';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import { useLayout } from '../../hooks/useLayout';
+import { useDiscardChangesGuard } from '../../hooks/useDiscardChangesGuard';
 import { successNotification } from '../../utils/haptics';
 import api from '../../services/api';
+import ErrorState from '../../components/ErrorState';
 import { APP_BASE_URL } from '../../utils/constants';
 import { isSafeUrl } from '../../utils/urlSafety';
 
@@ -41,7 +43,7 @@ const THEMES = [
   { id: 'classical', label: 'Classical', bg: '#fdfcf9', accent: '#1a1a1a', accent2: '#9e8a5e', desc: 'Elegant & refined', light: true },
 ];
 
-export default function WebsiteSettingsScreen({ route }) {
+export default function WebsiteSettingsScreen({ route, navigation }) {
   const { workspaceId, workspaceName } = route.params;
   const { colors } = useTheme();
   const toast = useToast();
@@ -49,6 +51,7 @@ export default function WebsiteSettingsScreen({ route }) {
   const headerHeight = useHeaderHeight();
 
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [websiteData, setWebsiteData] = useState(null);
@@ -136,6 +139,7 @@ export default function WebsiteSettingsScreen({ route }) {
 
   async function loadWebsite() {
     setLoading(true);
+    setLoadFailed(false);
     try {
       const data = await api.getWebsiteConfig(workspaceId);
       setWebsiteData(data);
@@ -177,7 +181,9 @@ export default function WebsiteSettingsScreen({ route }) {
         setSeoDescription(c.seo?.description || '');
       }
     } catch {
-      Alert.alert('Error', 'Failed to load website config');
+      // Never fall through to the form: it would render with blank defaults,
+      // and Save / Deploy would then overwrite the real site config with them.
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -318,10 +324,35 @@ export default function WebsiteSettingsScreen({ route }) {
     ]);
   }, [workspaceId]);
 
+  // Nothing here saves until "Save Changes" / "Deploy" is tapped, so Android
+  // back / iOS swipe-back used to drop every edit without a word. Active once
+  // the config has loaded; the baseline is re-captured whenever it is
+  // (re)loaded — which a successful save or deploy does — so populating the
+  // form from the server never counts as an edit.
+  useDiscardChangesGuard(navigation, {
+    active: !loading,
+    resetKey: websiteData,
+    values: [
+      bandName, tagline, description, location, genre, founded, contactEmail,
+      template, primaryColor, secondaryColor, logoUrl, heroImageUrl,
+      instagram, facebook, youtube, spotify,
+      showSongs, showArchive, showSetlists, showTimeline, showMedia, showStats,
+      showSongRequests, showTrivia, seoTitle, seoDescription,
+    ],
+  });
+
   if (loading) {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }]} edges={['bottom']}>
         <View style={styles.center}><ActivityIndicator size="large" color={colors.primary} /></View>
+      </SafeAreaView>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }]} edges={['bottom']}>
+        <ErrorState message="Couldn't load your website settings" onRetry={loadWebsite} />
       </SafeAreaView>
     );
   }

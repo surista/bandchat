@@ -1,6 +1,6 @@
 import 'react-native-gesture-handler';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Text, TextInput, Platform, UIManager } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { isLargeScreenDevice } from './src/utils/isLargeScreenDevice';
@@ -61,10 +61,11 @@ import api from './src/services/api';
 import { updateWidgetGigData } from './src/services/widgetService';
 
 // Routes rendered with headerShown: false (AuthStack + AppStack). Live Mode and
-// Lyrics hide the status bar themselves.
+// Lyrics hide the status bar themselves (Lyrics is listed so the style is
+// still right during its fade transition).
 const HEADERLESS_ROUTES = new Set([
   'Login', 'Signup', 'ForgotPassword',
-  'WorkspaceList', 'OnboardingWizard', 'ShareReceive',
+  'WorkspaceList', 'OnboardingWizard', 'ShareReceive', 'Lyrics',
 ]);
 
 // Validate UUID format (v4 UUIDs used by the app)
@@ -92,7 +93,13 @@ async function prepareChannelForNav(channel) {
   return { ...channel, isDM: true, displayName, otherMembers };
 }
 
-function handleDeepLink(url, navigationRef) {
+// Every supported link is validated and routed here — NavigationContainer is
+// deliberately given no `linking` prop (see AppContent). `canNavigate` is
+// re-checked before the delayed second navigation so it can't land after the
+// app has locked or signed out in the meantime.
+const INVITE_LINK_RE = /^(bandchat:\/\/\/?|https:\/\/bandchat\.vercel\.app\/)(invite|join)\/[^/?#]+/;
+
+function handleDeepLink(url, navigationRef, canNavigate = () => true) {
   if (!url || !navigationRef.current) return;
   try {
     const parsed = new URL(url);
@@ -124,6 +131,7 @@ function handleDeepLink(url, navigationRef) {
         api.getChannel(parts[3]).then(async (channel) => {
           const channelData = await prepareChannelForNav(channel);
           setTimeout(() => {
+            if (!canNavigate()) return;
             navigationRef.current.navigate('Channel', { channel: channelData, workspaceId: parts[1] });
           }, Platform.OS === 'android' ? 500 : 300);
         }).catch(() => {});
@@ -138,6 +146,7 @@ function handleDeepLink(url, navigationRef) {
       if (workspaceId && isValidUUID(workspaceId)) {
         navigationRef.current.navigate('Workspace', { id: workspaceId });
         setTimeout(() => {
+          if (!canNavigate()) return;
           navigationRef.current.navigate('GigDetail', { gigId: parts[1], workspaceId });
         }, Platform.OS === 'android' ? 500 : 300);
       }
@@ -152,6 +161,17 @@ function handleDeepLink(url, navigationRef) {
     }
   } catch (error) {
     console.warn('Failed to parse deep link:', error.message);
+  }
+}
+
+// Run a queued/gated navigation action. Actions may be async; a failure in
+// one must neither surface as an unhandled rejection nor stop the others.
+function runGatedAction(action) {
+  try {
+    const result = action();
+    if (result && typeof result.catch === 'function') result.catch(() => {});
+  } catch {
+    // Navigation is best-effort
   }
 }
 
@@ -228,7 +248,77 @@ function AppContent() {
   const { mode, colors } = useTheme();
   const { hasShareIntent, shareIntent } = useShareIntent();
 
-  const { isLocked } = useAuth();
+  const { isLocked, loading: authLoading, isAuthenticated, user } = useAuth();
+  const userId = user?.id || null;
+
+  // ── Lock gate ──────────────────────────────────────────────────────────
+  // Nothing from outside the app (share intent, deep link, notification tap,
+  // app-icon quick action) may navigate while the biometric lock is up or
+  // while auth is still being restored on a cold start — otherwise someone
+  // holding the locked phone could share a photo into it and land on the
+  // ShareReceive screen (workspaces, channels, send) without unlocking.
+  // Blocked actions are queued and replayed once the gate opens; they are
+  // dropped if it opens to a signed-out app.
+  const navBlocked = authLoading || isLocked;
+  const gateRef = useRef({ blocked: true, authed: false });
+  gateRef.current = { blocked: navBlocked, authed: isAuthenticated };
+  const pendingActionsRef = useRef([]);
+  // An invite link opened while signed out. Everything else from outside is
+  // dropped when the gate opens to a signed-out app, but an invite is very
+  // often tapped by someone who has only just installed — it has to survive
+  // login / signup or they land in an empty app with the code gone.
+  const pendingInviteUrlRef = useRef(null);
+
+  useEffect(() => {
+    if (navBlocked || !isAuthenticated || !pendingInviteUrlRef.current) return undefined;
+    const url = pendingInviteUrlRef.current;
+    pendingInviteUrlRef.current = null;
+    const timer = setTimeout(() => {
+      if (gateRef.current.blocked || !gateRef.current.authed) return;
+      handleDeepLink(url, navigationRef);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [navBlocked, isAuthenticated]);
+
+  const canNavigate = useCallback(() => (
+    !gateRef.current.blocked && gateRef.current.authed && !!navigationRef.current
+  ), []);
+
+  const runWhenUnlocked = useCallback((action) => {
+    if (gateRef.current.blocked) {
+      // Keep only the most recent few — replaying a long backlog of
+      // navigations would just thrash the stack.
+      pendingActionsRef.current = [...pendingActionsRef.current, action].slice(-3);
+      return;
+    }
+    if (!gateRef.current.authed) return;
+    runGatedAction(action);
+  }, []);
+
+  useEffect(() => {
+    if (navBlocked) return undefined;
+    const actions = pendingActionsRef.current;
+    pendingActionsRef.current = [];
+    if (!isAuthenticated || actions.length === 0) return undefined;
+    // Short delay so the navigator is mounted (cold start) and the lock
+    // overlay is gone before navigating.
+    let ran = false;
+    const timer = setTimeout(() => {
+      ran = true;
+      if (gateRef.current.blocked) {
+        // Locked again in the meantime — keep them for the next unlock.
+        pendingActionsRef.current = [...actions, ...pendingActionsRef.current].slice(-3);
+        return;
+      }
+      if (!gateRef.current.authed) return;
+      actions.forEach(runGatedAction);
+    }, 150);
+    return () => {
+      if (ran) return;
+      clearTimeout(timer);
+      pendingActionsRef.current = [...actions, ...pendingActionsRef.current].slice(-3);
+    };
+  }, [navBlocked, isAuthenticated]);
   // Screens with no navigation header draw their own bgPrimary behind the
   // status bar, so the icon style must follow the page background there —
   // following the (sidebar-coloured) header gave white-on-white icons on
@@ -238,7 +328,12 @@ function AppContent() {
     const name = navigationRef.current?.getCurrentRoute?.()?.name;
     setHeaderlessRoute(!name || HEADERLESS_ROUTES.has(name));
   };
-  const statusBarStyle = (headerlessRoute || isLocked)
+  // The signed-out screens (Login / Signup / Forgot Password) are headerless
+  // too, but their page background is the theme's sidebar colour, not the
+  // light/dark page background — so they follow the header rule. Treating
+  // them like other headerless routes put dark icons on a dark page in light
+  // mode.
+  const statusBarStyle = (isAuthenticated && (headerlessRoute || isLocked))
     ? (mode === 'dark' ? 'light' : 'dark')
     : (colors.isLightHeader ? 'dark' : 'light');
 
@@ -250,20 +345,52 @@ function AppContent() {
     }
   }, [mode]);
 
-  // Handle share intent - navigate to ShareReceive screen
+  // Handle share intent - navigate to ShareReceive screen. Gated on the lock:
+  // the effect re-runs when the gate opens (unlock / auth restored / sign-in),
+  // which is what replays a share that arrived while locked. The ref stops a
+  // later lock→unlock cycle from opening ShareReceive a second time for the
+  // same intent.
+  const handledShareIntentRef = useRef(null);
   useEffect(() => {
-    if (hasShareIntent && shareIntent?.files?.length > 0 && navigationRef.current) {
-      // Small delay to ensure navigation is ready
-      setTimeout(() => {
-        navigationRef.current.navigate('ShareReceive');
-      }, 100);
-    }
-  }, [hasShareIntent, shareIntent]);
+    if (!hasShareIntent || !(shareIntent?.files?.length > 0)) return undefined;
+    if (navBlocked || !isAuthenticated) return undefined;
+    if (handledShareIntentRef.current === shareIntent) return undefined;
+    // Small delay to ensure navigation is ready
+    const timer = setTimeout(() => {
+      if (!canNavigate()) return;
+      handledShareIntentRef.current = shareIntent;
+      navigationRef.current.navigate('ShareReceive');
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [hasShareIntent, shareIntent, navBlocked, isAuthenticated, canNavigate]);
+
+  // Push registration: once per successful sign-in (user id null → value),
+  // which also covers a session restored on cold start and logout → login as
+  // someone else. It used to run once at mount — before login, so the Android
+  // 13 permission prompt appeared over the Login screen, the token POST went
+  // out unauthenticated, and a user who then signed in got no pushes until
+  // the next cold start.
+  //
+  // History (v1.06.75 → v1.06.81): registering on auth change *plus* on every
+  // foreground caused severe UI lag on devices and was reverted. This version
+  // stays clear of that: it keys on the id (a primitive — updateUser() and
+  // retryAuth() don't re-trigger it), is fire-and-forget (no auth call awaits
+  // it), waits a beat so it doesn't compete with the post-login transition,
+  // there is no foreground/AppState trigger, and register() itself returns
+  // the in-flight promise instead of starting a second run.
+  useEffect(() => {
+    if (!userId) return undefined;
+    const timer = setTimeout(() => {
+      notificationService.register(userId);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [userId]);
 
   useEffect(() => {
-    // Register push notifications
-    notificationService.register();
-    notificationService.listen(async (data) => {
+    // Android notification channels are created at launch, independent of
+    // sign-in and of the permission prompt.
+    notificationService.ensureAndroidChannels();
+    notificationService.listen((data) => runWhenUnlocked(async () => {
       // Handle notification tap — navigate to workspace/channel if data provided
       if (data?.workspaceId && data?.channelId && navigationRef.current) {
         // Sync badge with server after tapping notification (iOS HIG: badge = actual unread)
@@ -288,21 +415,41 @@ function AppContent() {
           const channel = await api.getChannel(data.channelId);
           const channelData = await prepareChannelForNav(channel);
           setTimeout(() => {
+            if (!canNavigate()) return;
             navigationRef.current.navigate('Channel', { channel: channelData, workspaceId: data.workspaceId, openThreadId });
           }, 300);
         } catch {
           // Fallback: stay on workspace screen
         }
+      } else if (data?.workspaceId && navigationRef.current) {
+        // Workspace-level pushes (new gig, announcement, poll) carry no
+        // channelId — just `url: /workspace/<id>?view=calendar|announcements|polls`.
+        // They used to match nothing above, so tapping them did nothing.
+        let view = null;
+        if (data.url) {
+          try {
+            view = new URL(data.url, 'https://placeholder').searchParams.get('view');
+          } catch { /* malformed url, no-op */ }
+        }
+        const target = { calendar: 'GigList', announcements: 'Announcements', polls: 'Polls' }[view];
+        navigationRef.current.navigate('Workspace', { id: data.workspaceId, name: data.workspaceName || 'Workspace' });
+        if (target) {
+          setTimeout(() => {
+            if (!canNavigate()) return;
+            navigationRef.current.navigate(target, { workspaceId: data.workspaceId });
+          }, 300);
+        }
       }
-    });
+    }));
 
     // Sync badge with server and refresh widget when app comes to foreground
     // iOS HIG: Badge should always reflect actual server state, not just clear to 0
     // (NOTE: v1.06.75 added a notificationService.register() call here as a
     // self-healing measure for failed registrations. It was reverted in v1.06.81
-    // because — in combination with the new AuthContext register-on-auth-change —
-    // it produced severe UI lag on real devices. Don't reintroduce without first
-    // proving on-device that repeated register() calls don't block.)
+    // because — in combination with a register-on-auth-change effect — it
+    // produced severe UI lag on real devices. Registration is now once per
+    // sign-in (effect above). Don't add a per-foreground call here without
+    // first proving on-device that repeated register() calls don't block.)
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         notificationService.syncBadgeWithServer();
@@ -314,7 +461,7 @@ function AppContent() {
       notificationService.cleanup();
       subscription?.remove();
     };
-  }, []);
+  }, [runWhenUnlocked, canNavigate]);
 
   // Quick actions (3D Touch / long press app icon)
   useEffect(() => {
@@ -336,11 +483,12 @@ function AppContent() {
       },
     ]).catch(() => {});
 
-    const sub = QuickActions.addListener(async (action) => {
+    const sub = QuickActions.addListener((action) => runWhenUnlocked(async () => {
       if (!navigationRef.current) return;
 
       const wsId = await getUiString('lastWorkspaceId');
       const wsName = await getUiString('lastWorkspaceName');
+      if (!canNavigate()) return;
 
       if (!wsId) {
         navigationRef.current.navigate('WorkspaceList');
@@ -351,31 +499,44 @@ function AppContent() {
 
       if (action.id === 'next_gig' || action.id === 'calendar') {
         setTimeout(() => {
+          if (!canNavigate()) return;
           navigationRef.current.navigate('GigList', { workspaceId: wsId });
         }, 300);
       }
       // 'new_message' lands on workspace channel list
-    });
+    }));
 
     return () => sub.remove();
-  }, []);
+  }, [runWhenUnlocked, canNavigate]);
 
   // Deep linking
   useEffect(() => {
+    const open = (url) => {
+      if (!url) return;
+      if (!gateRef.current.authed && INVITE_LINK_RE.test(url)) {
+        pendingInviteUrlRef.current = url;
+        return;
+      }
+      runWhenUnlocked(() => handleDeepLink(url, navigationRef, canNavigate));
+    };
+
     // Handle initial URL (app opened via deep link)
-    Linking.getInitialURL().then(url => handleDeepLink(url, navigationRef));
+    Linking.getInitialURL().then(open).catch(() => {});
 
     // Handle subsequent deep links while app is open
-    const sub = Linking.addEventListener('url', ({ url }) => handleDeepLink(url, navigationRef));
+    const sub = Linking.addEventListener('url', ({ url }) => open(url));
     return () => sub.remove();
-  }, []);
+  }, [runWhenUnlocked, canNavigate]);
 
-  const linking = {
-    prefixes: ['bandchat://', 'https://bandchat.vercel.app'],
-  };
-
+  // No `linking` prop on purpose. With prefixes but no `config`, React
+  // Navigation maps any `bandchat://<RouteName>?params` URL straight onto the
+  // screen of that name (bandchat://ShareReceive, bandchat://Channel with no
+  // params → crash), skipping both the validation in handleDeepLink and the
+  // lock gate above. It never resolved a real link either — none of the
+  // supported shapes (workspace/:id, gig/:id, invite/:code, …) is a route
+  // name. handleDeepLink is the only deep-link entry point.
   return (
-    <NavigationContainer ref={navigationRef} linking={linking} onReady={syncHeaderlessRoute} onStateChange={syncHeaderlessRoute}>
+    <NavigationContainer ref={navigationRef} onReady={syncHeaderlessRoute} onStateChange={syncHeaderlessRoute}>
       {/* PreferencesSync sits outside ToastProvider — it never raises toasts,
           so re-renders of the toast tree shouldn't cause it to unmount. */}
       <PreferencesSync />

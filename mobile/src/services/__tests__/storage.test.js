@@ -1,5 +1,6 @@
 // Mock native modules
 jest.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'afterFirstUnlockThisDeviceOnly',
   getItemAsync: jest.fn(),
   setItemAsync: jest.fn(),
   deleteItemAsync: jest.fn(),
@@ -9,11 +10,17 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(() => null),
   setItem: jest.fn(),
   removeItem: jest.fn(),
+  multiGet: jest.fn(),
+  multiRemove: jest.fn(),
 }));
 
 const SecureStore = require('expo-secure-store');
 const AsyncStorage = require('@react-native-async-storage/async-storage');
-const { default: storage, getRecentEmojis, addRecentEmoji, getOfflineQueue, addToOfflineQueue, removeFromOfflineQueue } = require('../storage');
+const {
+  default: storage, getRecentEmojis, addRecentEmoji,
+  getOfflineQueue, addToOfflineQueue, removeFromOfflineQueue, clearOfflineQueue,
+  isFreshInstall, markInstallSeen,
+} = require('../storage');
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -50,7 +57,11 @@ describe('storage (SecureStore)', () => {
       SecureStore.setItemAsync.mockResolvedValueOnce();
       const result = await storage.setItem('accessToken', 'abc');
       expect(result).toBe(true);
-      expect(SecureStore.setItemAsync).toHaveBeenCalledWith('accessToken', 'abc');
+      expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
+        'accessToken',
+        'abc',
+        { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY }
+      );
     });
 
     test('falls back to AsyncStorage when SecureStore fails', async () => {
@@ -168,34 +179,104 @@ describe('Recent Emojis', () => {
 describe('Offline Queue', () => {
   test('getOfflineQueue returns empty array when no data', async () => {
     AsyncStorage.getItem.mockResolvedValueOnce(null);
-    const result = await getOfflineQueue();
+    const result = await getOfflineQueue('user-a');
     expect(result).toEqual([]);
   });
 
-  test('getOfflineQueue returns stored messages', async () => {
-    const msgs = [{ tempId: '1', content: 'hello' }];
+  test('getOfflineQueue reads the per-user key', async () => {
+    const msgs = [{ tempId: '1', content: 'hello', userId: 'user-a' }];
     AsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify(msgs));
-    const result = await getOfflineQueue();
+    const result = await getOfflineQueue('user-a');
+    expect(AsyncStorage.getItem).toHaveBeenCalledWith('offlineMessageQueue:user-a');
     expect(result).toEqual(msgs);
   });
 
-  test('addToOfflineQueue appends message', async () => {
-    AsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify([{ tempId: '1' }]));
-    await addToOfflineQueue({ tempId: '2', content: 'world' });
+  test('getOfflineQueue drops items that belong to another user or have no owner', async () => {
+    AsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify([
+      { tempId: '1', userId: 'user-a' },
+      { tempId: '2', userId: 'user-b' },
+      { tempId: '3' },
+    ]));
+    const result = await getOfflineQueue('user-a');
+    expect(result).toEqual([{ tempId: '1', userId: 'user-a' }]);
+  });
 
+  test('getOfflineQueue returns nothing and reads nothing without a user', async () => {
+    const result = await getOfflineQueue();
+    expect(result).toEqual([]);
+    expect(AsyncStorage.getItem).not.toHaveBeenCalled();
+  });
+
+  test('addToOfflineQueue appends message stamped with the user', async () => {
+    AsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify([{ tempId: '1', userId: 'user-a' }]));
+    await addToOfflineQueue({ tempId: '2', content: 'world' }, 'user-a');
+
+    expect(AsyncStorage.setItem.mock.calls[0][0]).toBe('offlineMessageQueue:user-a');
     const savedData = JSON.parse(AsyncStorage.setItem.mock.calls[0][1]);
     expect(savedData).toHaveLength(2);
-    expect(savedData[1].tempId).toBe('2');
+    expect(savedData[1]).toMatchObject({ tempId: '2', userId: 'user-a' });
+  });
+
+  test('addToOfflineQueue does nothing without a user', async () => {
+    await addToOfflineQueue({ tempId: '2', content: 'world' });
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
   });
 
   test('removeFromOfflineQueue removes by tempId', async () => {
     AsyncStorage.getItem.mockResolvedValueOnce(
-      JSON.stringify([{ tempId: '1' }, { tempId: '2' }])
+      JSON.stringify([{ tempId: '1', userId: 'user-a' }, { tempId: '2', userId: 'user-a' }])
     );
-    await removeFromOfflineQueue('1');
+    await removeFromOfflineQueue('1', 'user-a');
 
     const savedData = JSON.parse(AsyncStorage.setItem.mock.calls[0][1]);
     expect(savedData).toHaveLength(1);
     expect(savedData[0].tempId).toBe('2');
+  });
+
+  test('clearOfflineQueue removes the user queue and the legacy global queue', async () => {
+    await clearOfflineQueue('user-a');
+    expect(AsyncStorage.multiRemove).toHaveBeenCalledWith(['offlineMessageQueue', 'offlineMessageQueue:user-a']);
+  });
+});
+
+// ───────────────────────────────────────────────────
+// Fresh-install detection
+// ───────────────────────────────────────────────────
+
+describe('isFreshInstall', () => {
+  const pairs = (marker, theme, mode) => [
+    ['bandchat-install-marker', marker],
+    ['bandchat-theme', theme],
+    ['bandchat-mode', mode],
+  ];
+
+  test('true when no marker and no legacy keys exist', async () => {
+    AsyncStorage.multiGet.mockResolvedValueOnce(pairs(null, null, null));
+    expect(await isFreshInstall()).toBe(true);
+  });
+
+  test('false for an upgrading install (legacy theme key present, no marker)', async () => {
+    AsyncStorage.multiGet.mockResolvedValueOnce(pairs(null, 'default', null));
+    expect(await isFreshInstall()).toBe(false);
+  });
+
+  test('false once the marker is written', async () => {
+    AsyncStorage.multiGet.mockResolvedValueOnce(pairs('1', null, null));
+    expect(await isFreshInstall()).toBe(false);
+  });
+
+  test('false when storage cannot be read', async () => {
+    AsyncStorage.multiGet.mockRejectedValueOnce(new Error('disk'));
+    expect(await isFreshInstall()).toBe(false);
+  });
+
+  test('false on an unexpected result shape', async () => {
+    AsyncStorage.multiGet.mockResolvedValueOnce(undefined);
+    expect(await isFreshInstall()).toBe(false);
+  });
+
+  test('markInstallSeen never throws', async () => {
+    AsyncStorage.setItem.mockRejectedValueOnce(new Error('disk'));
+    await expect(markInstallSeen()).resolves.toBeUndefined();
   });
 });

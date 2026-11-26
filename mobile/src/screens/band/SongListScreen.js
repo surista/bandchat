@@ -15,6 +15,8 @@ import {
   StyleSheet,
   LayoutAnimation,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
@@ -33,6 +35,7 @@ import * as Sharing from 'expo-sharing';
 import { buildSongListHTML } from '../../utils/buildSongListHTML';
 import PressableRow from '../../components/PressableRow';
 import ActionSheet from '../../components/ActionSheet';
+import { MIN_TOUCH_TARGET } from '../../utils/touchTarget';
 
 const SORT_OPTIONS = [
   { key: 'title', label: 'Title' },
@@ -54,7 +57,7 @@ export default function SongListScreen({ navigation, route }) {
   // state), which previously crashed the whole app on mount via a failed
   // destructure instead of showing a recoverable error.
   const { workspaceId, workspaceName } = route.params ?? {};
-  const { colors } = useTheme();
+  const { colors, mode } = useTheme();
   const insets = useSafeAreaInsets();
   const { isTablet, contentMaxWidth } = useLayout();
   const toast = useToast();
@@ -89,8 +92,11 @@ export default function SongListScreen({ navigation, route }) {
   // Enrichment
   const [enriching, setEnriching] = useState(false);
 
+  // Assigned during render, not in an effect: renderItem reads this while the
+  // FlatList re-renders for extraData={viewMode}, which happens *before*
+  // effects run — so the rows were always one toggle behind.
   const viewModeRef = useRef(viewMode);
-  useEffect(() => { viewModeRef.current = viewMode; }, [viewMode]);
+  viewModeRef.current = viewMode;
 
   const loadingRef = useRef(loading);
   useEffect(() => { loadingRef.current = loading; }, [loading]);
@@ -202,11 +208,16 @@ export default function SongListScreen({ navigation, route }) {
       .map(line => line.trim())
       .filter(line => line.length > 0)
       .map(line => {
-        const parts = line.split(/\s*[-|]\s*/);
-        return {
-          title: parts[0]?.trim() || line,
-          artist: parts[1]?.trim() || null,
-        };
+        // Same rules as web (client SongList.jsx): separators are " - ",
+        // " | " or a tab — never a bare hyphen, which split "Jay-Z" and
+        // "Ob-La-Di". Three parts mean Title - Short name - Artist.
+        const sep = line.includes(' - ') ? ' - ' : line.includes(' | ') ? ' | ' : line.includes('\t') ? '\t' : null;
+        if (!sep) return { title: line, artist: null };
+        const parts = line.split(sep).map(p => p.trim());
+        if (parts.length >= 3) {
+          return { title: parts[0], shortName: parts[1] || null, artist: parts.slice(2).join(sep) || null };
+        }
+        return { title: parts[0] || line, artist: parts[1] || null };
       })
       .filter(s => s.title);
   }, []);
@@ -572,10 +583,11 @@ export default function SongListScreen({ navigation, route }) {
           style={styles.modalOverlay}
           activeOpacity={1}
           onPress={() => setShowSortModal(false)}
+          accessible={false}
           accessibilityRole="button"
           accessibilityLabel="Dismiss sort options"
         >
-          <View style={[styles.sortModalContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal>
+          <View style={[styles.sortModalContent, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => setShowSortModal(false)}>
             <Text style={[styles.sortModalTitle, { color: colors.textPrimary }]} accessibilityRole="header" maxFontSizeMultiplier={1.6}>Sort by</Text>
             {SORT_OPTIONS.map(opt => (
               <PressableRow
@@ -622,6 +634,16 @@ export default function SongListScreen({ navigation, route }) {
       {/* Bulk Import Modal */}
       <Modal visible={showBulkImport} animationType="slide" onRequestClose={() => setShowBulkImport(false)}>
         <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer]} accessibilityViewIsModal>
+          {/* The modal paints the page background under the status bar, but
+            the bar is still styled for the navigation header of the screen
+            underneath (light icons on a light surface in light themes).
+            Mounted only while the modal is open; expo-status-bar restores
+            the previous style on unmount. */}
+          <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
+          {/* Modal root, so offset 0. Without this the keyboard (opened by the
+              autoFocus input) covered the Import button on Android, where the
+              window no longer resizes for the keyboard. */}
+          <KeyboardAvoidingView style={styles.bulkKeyboardAvoider} behavior="padding" keyboardVerticalOffset={0}>
           <View style={[styles.bulkHeader, { backgroundColor: colors.bgSecondary }]}>
             <Pressable
               onPress={() => setShowBulkImport(false)}
@@ -717,6 +739,7 @@ export default function SongListScreen({ navigation, route }) {
               </PressableRow>
             </ScrollView>
           )}
+          </KeyboardAvoidingView>
         </SafeAreaView>
       </Modal>
 
@@ -752,14 +775,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 15,
-    minHeight: 44,
+    minHeight: MIN_TOUCH_TARGET,
   },
   sortButton: {
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
     justifyContent: 'center',
-    minHeight: 44,
+    minHeight: MIN_TOUCH_TARGET,
   },
   sortButtonText: { fontSize: 14, fontWeight: '600' },
   listContent: { paddingHorizontal: 12, paddingBottom: 20 },
@@ -792,7 +815,7 @@ const styles = StyleSheet.create({
   compactRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 44,
+    minHeight: MIN_TOUCH_TARGET,
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -812,8 +835,8 @@ const styles = StyleSheet.create({
   segmentButton: {
     paddingHorizontal: 12,
     paddingVertical: 10,
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: MIN_TOUCH_TARGET,
+    minHeight: MIN_TOUCH_TARGET,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -862,8 +885,12 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 15,
     minHeight: 200,
+    // Capped so a long pasted list scrolls inside the field instead of
+    // pushing the metadata toggle and Import button far below the keyboard.
+    maxHeight: 280,
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
+  bulkKeyboardAvoider: { flex: 1 },
   bulkCount: { fontSize: 14, fontWeight: '600', marginTop: 8, marginBottom: 4 },
   metadataToggle: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 12, paddingVertical: 8 },
   checkbox: { width: 22, height: 22, borderRadius: 4, borderWidth: 2, justifyContent: 'center', alignItems: 'center' },

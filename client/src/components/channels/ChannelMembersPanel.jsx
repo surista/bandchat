@@ -230,8 +230,9 @@ function ChannelMembersPanel({ channel, workspace, onClose }) {
                   {isAdmin && !isCurrentUser && !channel.isDirect && (
                     <button
                       onClick={() => setRemoveMemberId(memberUser.id)}
-                      className="hidden group-hover:block text-[var(--color-text-muted)] hover:text-red-400 p-1"
+                      className="reveal-on-hover min-w-[44px] min-h-[44px] -my-2 flex items-center justify-center text-[var(--color-text-muted)] hover:text-red-400 p-1"
                       title="Remove from channel"
+                      aria-label={`Remove ${memberUser.displayName} from channel`}
                     >
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />

@@ -26,6 +26,7 @@ import { SkeletonList } from '../../components/SkeletonLoader';
 import api from '../../services/api';
 import { useLayout } from '../../hooks/useLayout';
 import PressableRow from '../../components/PressableRow';
+import useModalDiscardGuard from '../../hooks/useModalDiscardGuard';
 
 const CATEGORY_FILTERS = [
   { key: 'all', label: 'All' },
@@ -82,6 +83,7 @@ export default function ContactsScreen({ navigation, route }) {
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const requestCloseForm = useModalDiscardGuard(showModal, [name, category, email, phone, website, address, notes], () => setShowModal(false));
 
   // Action sheet
   const [selectedContact, setSelectedContact] = useState(null);
@@ -310,6 +312,7 @@ export default function ContactsScreen({ navigation, route }) {
     );
   }
 
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer]} edges={['bottom']}>
       {/* Filter chips */}
@@ -364,10 +367,10 @@ export default function ContactsScreen({ navigation, route }) {
       />
 
       {/* Create/Edit Modal */}
-      <Modal visible={showModal} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowModal(false)}>
+      <Modal visible={showModal} transparent animationType="fade" statusBarTranslucent onRequestClose={requestCloseForm}>
         <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
           <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]} accessibilityViewIsModal>
-            <ScrollView showsVerticalScrollIndicator={false} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
               <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
                 {editingContact ? 'Edit Contact' : 'New Contact'}
               </Text>

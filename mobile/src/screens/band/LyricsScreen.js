@@ -14,6 +14,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 // why: the raw RN StatusBar mutates the bar globally and leaves it however
 // this screen set it on exit, instead of restoring what it was before.
 import { StatusBar } from 'expo-status-bar';
+import { MIN_TOUCH_TARGET } from '../../utils/touchTarget';
 
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 32;
@@ -194,9 +195,9 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(255,255,255,0.1)',
   },
   closeButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: MIN_TOUCH_TARGET,
+    height: MIN_TOUCH_TARGET,
+    borderRadius: MIN_TOUCH_TARGET / 2,
     backgroundColor: 'rgba(255,255,255,0.15)',
     justifyContent: 'center',
     alignItems: 'center',
@@ -214,8 +215,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   controlButton: {
-    width: 44,
-    height: 44,
+    width: MIN_TOUCH_TARGET,
+    height: MIN_TOUCH_TARGET,
     borderRadius: 8,
     backgroundColor: 'rgba(255,255,255,0.1)',
     justifyContent: 'center',
@@ -231,7 +232,7 @@ const styles = StyleSheet.create({
   },
   scrollToggle: {
     paddingHorizontal: 12,
-    minHeight: 44,
+    minHeight: MIN_TOUCH_TARGET,
     justifyContent: 'center',
     borderRadius: 8,
     backgroundColor: 'rgba(255,255,255,0.1)',

@@ -14,6 +14,8 @@ import Modal from '../common/Modal';
 import Skeleton from '../common/Skeleton';
 import ErrorMessage from '../common/ErrorMessage';
 import { getCurrencySymbol } from '../../utils/currencies';
+import { onActivateKey } from '../../utils/a11y';
+import { isMultiDay, lastEventDay } from '../../utils/gigDates';
 
 // Compact single-line row for list view
 function GigCompactRow({ gig, isAdmin, currentUserId, getTypeColor, formatTimeRange, onEdit, onDelete, onContextMenu, workspace, hasConflict }) {
@@ -35,11 +37,11 @@ function GigCompactRow({ gig, isAdmin, currentUserId, getTypeColor, formatTimeRa
       <div className="shrink-0 min-w-[5rem] text-sm">
         <span className="text-[var(--color-text-primary)] font-medium">
           {format(new Date(gig.date), 'dd-MMM')}
-          {gig.endDate && format(new Date(gig.date), 'yyyy-MM-dd') !== format(new Date(gig.endDate), 'yyyy-MM-dd') && (
+          {isMultiDay(gig.date, gig.endDate) && (
             <span className="text-[var(--color-text-muted)]">–{format(new Date(gig.endDate), 'dd-MMM')}</span>
           )}
         </span>
-        {!(gig.endDate && format(new Date(gig.date), 'yyyy-MM-dd') !== format(new Date(gig.endDate), 'yyyy-MM-dd')) && (
+        {!(isMultiDay(gig.date, gig.endDate)) && (
           <span className="text-[var(--color-text-muted)] ml-1 hidden sm:inline">
             {format(new Date(gig.date), 'EEE')}
           </span>
@@ -115,7 +117,7 @@ function GigCompactRow({ gig, isAdmin, currentUserId, getTypeColor, formatTimeRa
       </div>
 
       {/* Quick actions on hover */}
-      <div className="w-16 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity flex justify-end gap-1">
+      <div className="w-16 flex-shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex justify-end gap-1">
         {canEdit && (
           <>
             <button
@@ -905,7 +907,7 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
       const endKey = endDate ? format(endDate, 'yyyy-MM-dd') : null;
 
       // If multi-day (different start/end dates), place on every day in range
-      if (endKey && endKey !== startKey) {
+      if (endKey && endKey !== startKey && isMultiDay(startDate, endDate)) {
         const days = eachDayOfInterval({ start: startDate, end: endDate });
         days.forEach(day => {
           const key = format(day, 'yyyy-MM-dd');
@@ -939,12 +941,21 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
     : allGigs;
 
   const now = new Date();
+  // An event stays upcoming until the end of its (last) local day — comparing
+  // the start instant filed today's untimed events (stored at local midnight)
+  // under Past all day. Mirrors mobile GigListScreen.
+  const isOver = (g) => {
+    const end = new Date(lastEventDay(g.date, g.endDate));
+    if (isNaN(end.getTime())) return true;
+    end.setHours(23, 59, 59, 999);
+    return end < now;
+  };
   const upcomingGigs = filteredGigs
-    .filter(g => new Date(g.date) >= now && g.status !== 'CANCELLED')
+    .filter(g => !isOver(g) && g.status !== 'CANCELLED')
     .sort((a, b) => new Date(a.date) - new Date(b.date));
 
   const pastGigs = filteredGigs
-    .filter(g => new Date(g.date) < now || g.status === 'CANCELLED')
+    .filter(g => isOver(g) || g.status === 'CANCELLED')
     .sort((a, b) => new Date(b.date) - new Date(a.date));
 
   // Format time range helper — detects multi-day events
@@ -953,8 +964,7 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
     const start = format(s, 'HH:mm');
     if (endDate) {
       const e = new Date(endDate);
-      const sameDay = format(s, 'yyyy-MM-dd') === format(e, 'yyyy-MM-dd');
-      if (sameDay) {
+      if (!isMultiDay(s, e)) {
         return `${start}-${format(e, 'HH:mm')}`;
       }
       // Multi-day: show date range
@@ -968,7 +978,7 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
     const s = new Date(gig.date);
     if (gig.endDate) {
       const e = new Date(gig.endDate);
-      if (format(s, 'yyyy-MM-dd') !== format(e, 'yyyy-MM-dd')) {
+      if (isMultiDay(s, e)) {
         // Multi-day
         if (format(s, 'yyyy') === format(e, 'yyyy') && format(s, 'MMMM') === format(e, 'MMMM')) {
           return `${format(s, 'MMMM d')}-${format(e, 'd, yyyy')}`;
@@ -1362,6 +1372,18 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
                     onDragOver={(e) => handleDragOver(e, day)}
                     onDragLeave={handleDragLeave}
                     onDrop={(e) => handleDrop(e, day)}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${format(day, 'EEEE, MMMM d')}${filteredDayGigs.length > 0 ? `, ${filteredDayGigs.length} event${filteredDayGigs.length === 1 ? '' : 's'}` : ''}. ${editingAvailability ? 'Change my availability' : 'Add event'}`}
+                    onKeyDown={onActivateKey(() => {
+                      if (editingAvailability) {
+                        cycleAvailability(day);
+                        return;
+                      }
+                      setSelectedDate(day);
+                      setEditingGig(null);
+                      setShowForm(true);
+                    })}
                     className={`p-2 min-h-[100px] border-t border-[var(--color-border)] cursor-pointer hover:bg-[var(--color-bg-tertiary)]/50 transition-colors ${
                       !isCurrentMonth ? 'bg-[var(--color-bg-primary)]' : ''
                     } ${isToday(day) ? 'bg-blue-900/20' : ''} ${
@@ -1401,6 +1423,15 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
                               setShowForm(true);
                             }
                           }}
+                          {...(!gig.isExternal ? {
+                            role: 'button',
+                            tabIndex: 0,
+                            onKeyDown: onActivateKey((e) => {
+                              e.stopPropagation();
+                              setEditingGig(gig);
+                              setShowForm(true);
+                            }),
+                          } : {})}
                           title={gig.isExternal ? `${gig.workspace?.name || 'Other workspace'}` : gig.isLocked ? `${gig.title} (Locked)` : gig.title}
                           className={`text-xs p-1 rounded text-white flex items-center gap-1 ${gig.isExternal || (gig.isLocked && !isAdmin) ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'} ${getTypeColor(gig.type, gig.isExternal, gig.workspaceId)} ${
                             gig.status === 'CANCELLED' ? 'opacity-50 line-through' : ''
@@ -1412,7 +1443,7 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
                             <span className="font-medium">{(() => {
                               const s = new Date(gig.date);
                               const e = gig.endDate ? new Date(gig.endDate) : null;
-                              const isMulti = e && format(s, 'yyyy-MM-dd') !== format(e, 'yyyy-MM-dd');
+                              const isMulti = e && isMultiDay(s, e);
                               if (isMulti) {
                                 const dayKey = format(day, 'yyyy-MM-dd');
                                 if (dayKey === format(s, 'yyyy-MM-dd')) return `${format(s, 'HH:mm')}→`;

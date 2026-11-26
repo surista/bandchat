@@ -20,7 +20,7 @@ import { format, parseISO } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { mediumImpact, successNotification, errorNotification } from '../../utils/haptics';
+import { mediumImpact, successNotification, warningNotification } from '../../utils/haptics';
 import { SkeletonList } from '../../components/SkeletonLoader';
 import api from '../../services/api';
 import { getLocalGigs, upsertGigs, deleteLocalGig } from '../../services/database';
@@ -31,6 +31,7 @@ import { useLayout } from '../../hooks/useLayout';
 import getCurrencySymbol from '../../utils/getCurrencySymbol';
 import { TYPE_COLORS, STATUS_COLORS } from '../../utils/constants';
 import { badgeColors } from '../../utils/badgeColors';
+import { isMultiDay, lastEventDay } from '../../utils/gigDates';
 
 const TYPE_FILTERS = [
   { key: 'all', label: 'All' },
@@ -51,7 +52,7 @@ function formatGigDate(dateStr, endDateStr) {
     const d = parseISO(dateStr);
     if (endDateStr) {
       const e = parseISO(endDateStr);
-      if (format(d, 'yyyy-MM-dd') !== format(e, 'yyyy-MM-dd')) {
+      if (isMultiDay(d, e)) {
         return `${format(d, 'dd-MMM')} \u2013 ${format(e, 'dd-MMM')}`;
       }
     }
@@ -65,7 +66,7 @@ function formatTimeRange(date, endDate) {
   // For multi-day events, don't show time range (dates shown separately)
   if (date && endDate) {
     try {
-      if (format(parseISO(date), 'yyyy-MM-dd') !== format(parseISO(endDate), 'yyyy-MM-dd')) {
+      if (isMultiDay(parseISO(date), parseISO(endDate))) {
         return '';
       }
     } catch {
@@ -258,12 +259,22 @@ export default function GigListScreen({ navigation, route }) {
       ...otherGigs.map(g => ({ ...g, _otherWorkspace: true, _workspaceName: g.workspace?.name })),
     ];
 
+    // An event stays UPCOMING until the end of its (last) local day. Comparing
+    // the start instant to "now" filed today's untimed events (stored at local
+    // midnight) under PAST from 00:00:01, and a gig the moment it started.
+    const isOver = (g) => {
+      const end = new Date(lastEventDay(g.date, g.endDate));
+      if (isNaN(end.getTime())) return true;
+      end.setHours(23, 59, 59, 999);
+      return end < now;
+    };
+
     const upcoming = allGigs
-      .filter(g => g.date && new Date(g.date) >= now && g.status !== 'CANCELLED')
+      .filter(g => g.date && !isOver(g) && g.status !== 'CANCELLED')
       .sort((a, b) => new Date(a.date) - new Date(b.date));
 
     const past = allGigs
-      .filter(g => !g.date || new Date(g.date) < now || g.status === 'CANCELLED')
+      .filter(g => !g.date || isOver(g) || g.status === 'CANCELLED')
       .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
 
     const result = [];
@@ -308,7 +319,7 @@ export default function GigListScreen({ navigation, route }) {
 
   const handleDelete = useCallback(() => {
     if (!selectedGig) return;
-    errorNotification();
+    warningNotification();
     Alert.alert('Delete Event', `Delete "${selectedGig.title}"?`, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -389,7 +400,9 @@ export default function GigListScreen({ navigation, route }) {
     const displayTime = item.performanceStartTime || item.eventStartTime || formatTimeRange(item.date, item.endDate);
     const setlistNames = (item.setlists || []).map(gs => gs.setlist?.name).filter(Boolean);
     const isOther = item._otherWorkspace;
-    const dateKey = item.date ? item.date.split('T')[0] : null;
+    // Local calendar day, not the UTC date of the instant — east of UTC an
+    // untimed or morning event's UTC date is the previous day.
+    const dateKey = item.date ? format(parseISO(item.date), 'yyyy-MM-dd') : null;
     const myStatus = dateKey ? availability[dateKey] : null;
     const statusInfo = myStatus ? AVAILABILITY_STATUS[myStatus] : null;
 
@@ -525,7 +538,7 @@ export default function GigListScreen({ navigation, route }) {
         </View>
       </PressableRow>
     );
-  }, [colors, navigation, workspaceId, availability, cycleAvailability]);
+  }, [colors, mode, currencySymbol, navigation, workspaceId, availability, cycleAvailability]);
 
   const renderSectionHeader = useCallback(({ section }) => (
     <View style={[styles.monthHeader, { borderBottomColor: colors.border }]}>
@@ -582,6 +595,7 @@ export default function GigListScreen({ navigation, route }) {
               }
             }}
             activeOpacity={0.7}
+            hitSlop={FILTER_CHIP_HIT_SLOP}
             accessibilityRole="button"
             accessibilityLabel={`Filter: ${f.label}${active ? ', selected' : ''}`}
           >
@@ -599,6 +613,7 @@ export default function GigListScreen({ navigation, route }) {
         ]}
         onPress={() => setShowAllBands(prev => !prev)}
         activeOpacity={0.7}
+        hitSlop={FILTER_CHIP_HIT_SLOP}
         accessibilityRole="button"
         accessibilityLabel={`All Bands${showAllBands ? ', selected' : ''}`}
       >
@@ -655,10 +670,11 @@ export default function GigListScreen({ navigation, route }) {
           style={styles.actionOverlay}
           activeOpacity={1}
           onPress={() => setShowCalendarModal(false)}
+          accessible={false}
           accessibilityRole="button"
           accessibilityLabel="Close calendar subscribe modal"
         >
-          <View style={[styles.actionSheet, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal>
+          <View style={[styles.actionSheet, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => setShowCalendarModal(false)}>
             <View style={[styles.actionHandle, { backgroundColor: colors.border }]} />
             <Text style={[styles.actionTitle, { color: colors.textPrimary }]} maxFontSizeMultiplier={1.6}>Subscribe to Calendar</Text>
             <Text style={[styles.calendarDesc, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
@@ -718,10 +734,11 @@ export default function GigListScreen({ navigation, route }) {
           style={styles.actionOverlay}
           activeOpacity={1}
           onPress={() => { setShowActions(false); setSelectedGig(null); }}
+          accessible={false}
           accessibilityRole="button"
           accessibilityLabel="Close action sheet"
         >
-          <View style={[styles.actionSheet, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal>
+          <View style={[styles.actionSheet, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => { setShowActions(false); setSelectedGig(null); }}>
             <View style={[styles.actionHandle, { backgroundColor: colors.border }]} />
             <Text style={[styles.actionTitle, { color: colors.textPrimary }]} numberOfLines={1} maxFontSizeMultiplier={1.6}>
               {selectedGig?.isLocked && <><Ionicons name="lock-closed" size={14} color={colors.textSecondary} />{' '}</>}
@@ -750,7 +767,7 @@ export default function GigListScreen({ navigation, route }) {
                 style={styles.actionItem}
                 onPress={() => {
                   setShowActions(false);
-                  setAvailabilityDate(selectedGig.date.split('T')[0]);
+                  setAvailabilityDate(format(parseISO(selectedGig.date), 'yyyy-MM-dd'));
                   setShowAvailabilityModal(true);
                   setSelectedGig(null);
                 }}
@@ -793,10 +810,11 @@ export default function GigListScreen({ navigation, route }) {
           style={styles.actionOverlay}
           activeOpacity={1}
           onPress={() => { setShowAvailabilityModal(false); setAvailabilityDate(null); }}
+          accessible={false}
           accessibilityRole="button"
           accessibilityLabel="Close availability modal"
         >
-          <View style={[styles.actionSheet, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal>
+          <View style={[styles.actionSheet, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => { setShowAvailabilityModal(false); setAvailabilityDate(null); }}>
             <View style={[styles.actionHandle, { backgroundColor: colors.border }]} />
             <Text style={[styles.actionTitle, { color: colors.textPrimary }]} maxFontSizeMultiplier={1.6}>Set Availability</Text>
             <Text style={[styles.availabilityDateLabel, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
@@ -850,6 +868,10 @@ export default function GigListScreen({ navigation, route }) {
     </SafeAreaView>
   );
 }
+
+// Filter chips are ~39pt tall; the row's 8pt vertical padding leaves room for
+// this slop (hitSlop never reaches past the parent's bounds).
+const FILTER_CHIP_HIT_SLOP = { top: 6, bottom: 6 };
 
 const styles = StyleSheet.create({
   container: { flex: 1 },

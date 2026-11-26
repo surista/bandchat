@@ -26,7 +26,6 @@ import api from '../../services/api';
 import userPreferences, { useUserPreference } from '../../services/userPreferences';
 import { Image } from 'expo-image';
 import notificationService from '../../services/notifications';
-import { addToOfflineQueue, getOfflineQueue, removeFromOfflineQueue } from '../../services/storage';
 import { getLocalMessages, upsertMessages, upsertMessage as upsertLocalMessage, updateLocalMessage } from '../../services/database';
 import { Ionicons } from '@expo/vector-icons';
 import ErrorState from '../../components/ErrorState';
@@ -164,7 +163,7 @@ export default function ChannelScreen({ navigation, route }) {
   const { channel, workspaceId, _splitPane: splitPane = false, openThreadId = null, highlightMessageId = null } = route.params;
   const { user } = useAuth();
   const { colors } = useTheme();
-  const { socket, joinChannel, leaveChannel, startTyping, stopTyping } = useSocket();
+  const { socket, joinChannel, startTyping, stopTyping } = useSocket();
   const toast = useToast();
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
@@ -303,6 +302,7 @@ export default function ChannelScreen({ navigation, route }) {
   const [pinnedSetlist, setPinnedSetlist] = useState(channel.pinnedSetlist || null);
   const [setlistExpanded, setSetlistExpanded] = useState(false);
   const [setlistSongs, setSetlistSongs] = useState(null);
+  const [setlistLoadError, setSetlistLoadError] = useState(false);
   const [showSetlistPicker, setShowSetlistPicker] = useState(false);
   const [setlistPickerList, setSetlistPickerList] = useState([]);
 
@@ -426,6 +426,17 @@ export default function ChannelScreen({ navigation, route }) {
     notificationService.dismissChannelNotifications(channel.id);
     return () => notificationService.clearActiveChannel();
   }, [channel.id]);
+
+  // Re-assert on every focus. Screens pushed above this one (a thread, or a
+  // second Channel from search) clear the active channel when they unmount,
+  // and the effect above only runs when channel.id changes — so after coming
+  // back from a thread, messages in the channel on screen raised banners.
+  useEffect(() => {
+    const unsubscribe = navigation?.addListener?.('focus', () => {
+      notificationService.setActiveChannel(channel.id);
+    });
+    return unsubscribe;
+  }, [navigation, channel.id]);
 
   // NOTE: We intentionally do NOT persist/restore a per-channel scroll
   // position. Opening a channel should always land on either the first unread
@@ -601,9 +612,11 @@ export default function ChannelScreen({ navigation, route }) {
         // Persist to SQLite
         upsertMessages(data.messages).catch(() => {});
 
-        await api.markChannelRead(channel.id);
-
+        // Join first, and don't let a failed read-receipt masquerade as a
+        // failed load (it used to skip the join and show the error screen
+        // over messages that had loaded fine).
         if (!cancelled) joinChannel(channel.id);
+        api.markChannelRead(channel.id).catch(() => {});
       } catch (err) {
         if (!cancelled) setLoadError('Could not load messages');
       } finally {
@@ -615,9 +628,13 @@ export default function ChannelScreen({ navigation, route }) {
 
     return () => {
       cancelled = true;
-      leaveChannel(channel.id);
+      // Deliberately no leaveChannel() here. The server joins every channel
+      // room on connect, and message:new / message:reply are emitted only to
+      // those rooms — leaving on unmount made the channel list (unread
+      // badges), All Messages and Activity deaf to every channel visited in
+      // the session until the next reconnect.
     };
-  }, [channel.id, joinChannel, leaveChannel, retryCount, highlightMessageId, setWindowEdge]);
+  }, [channel.id, joinChannel, retryCount, highlightMessageId, setWindowEdge]);
 
   // Socket event handlers
   useEffect(() => {
@@ -760,6 +777,17 @@ export default function ChannelScreen({ navigation, route }) {
           const byId = new Map();
           for (const m of prev) byId.set(m.id, m);
           for (const m of data.messages) byId.set(m.id, m);
+          // A message queued while offline may already have been delivered
+          // by the sync queue (which flushes on this same reconnect). Its
+          // real copy is in the fetched page, so drop the placeholder.
+          for (const m of prev) {
+            if (!m.queued) continue;
+            const delivered = data.messages.some(d =>
+              d.author?.id === m.author?.id && d.content === m.content &&
+              new Date(d.createdAt) >= new Date(m.createdAt)
+            );
+            if (delivered) byId.delete(m.id);
+          }
           return Array.from(byId.values()).sort(
             (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
           );
@@ -775,22 +803,10 @@ export default function ChannelScreen({ navigation, route }) {
         setTimeout(() => api.markChannelRead(chId).catch(() => {}), 2000);
       });
 
-      // Flush offline queue
-      try {
-        const queue = await getOfflineQueue();
-        const channelQueue = queue.filter(m => m.channelId === chId);
-        for (const queued of channelQueue) {
-          try {
-            await api.sendMessage(queued.channelId, queued.content);
-            await removeFromOfflineQueue(queued.tempId);
-            setMessages(prev => prev.filter(m => m.id !== queued.tempId));
-          } catch (e) {
-            console.error('Failed to send queued offline message:', e);
-          }
-        }
-      } catch (e) {
-        console.error('Failed to process offline message queue:', e);
-      }
+      // Messages queued while offline are sent by the sync queue
+      // (services/syncQueue.js), which SocketContext flushes on every
+      // connect. This handler used to send them as well, from a second
+      // AsyncStorage queue — so every offline message was posted twice.
     };
 
     const handleMessagePinned = (data) => {
@@ -997,12 +1013,18 @@ export default function ChannelScreen({ navigation, route }) {
       upsertLocalMessage(savedMessage).catch(() => {});
     } catch (err) {
       setUploadProgress(null);
-      if (!hasFiles && content) {
+      // Queue for later only when the request never reached the server.
+      // A 4xx/5xx (blocked, rate-limited, too long...) would fail again on
+      // every retry, and a timeout may already have been delivered.
+      if (!hasFiles && content && err?.type === 'NETWORK') {
+        // Exactly one queue (see handleReconnect). The bubble stays `pending`
+        // so it renders as not-yet-sent, can't be long-pressed with a temp
+        // id, and is swapped for the real message by the socket echo.
         setMessages(prev => prev.map(m =>
-          m.id === tempId ? { ...m, queued: true, pending: false } : m
+          m.id === tempId ? { ...m, queued: true, pending: true } : m
         ));
-        addToOfflineQueue({ tempId, channelId: channel.id, content, createdAt: optimisticMessage.createdAt });
         enqueueSync('create', 'message', tempId, { channelId: channel.id, content }, workspaceId).catch(() => {});
+        toast.info?.('No connection — message will send when you\'re back online');
       } else {
         setMessages(prev => prev.filter(m => m.id !== optimisticMessage.id));
         toast.error(err.message || 'Failed to send message');
@@ -1025,6 +1047,11 @@ export default function ChannelScreen({ navigation, route }) {
       pending: true,
     };
 
+    // Same rule as handleSend: never append after an anchored older window.
+    if (hasNewerRef.current) {
+      await jumpToLatest();
+      if (hasNewerRef.current) setWindowEdge(false);
+    }
     setMessages(prev => [...prev, optimisticMessage]);
 
     try {
@@ -1037,8 +1064,9 @@ export default function ChannelScreen({ navigation, route }) {
       ));
     } catch (err) {
       setMessages(prev => prev.filter(m => m.id !== optimisticMessage.id));
+      toast.error(err.message || 'Failed to send voice message');
     }
-  }, [user, channel.id, workspaceId]);
+  }, [user, channel.id, workspaceId, jumpToLatest, setWindowEdge, toast]);
 
   // Typing handler
   const handleTyping = useCallback((isTyping) => {
@@ -1063,16 +1091,33 @@ export default function ChannelScreen({ navigation, route }) {
   // Channel reference tap → navigate to that channel
   const handleChannelRefPress = useCallback((ch) => {
     if (ch?.id) {
-      navigation.navigate('Channel', { channel: ch, workspaceId });
+      // push, not navigate: from a focused Channel, navigate() swaps params on
+      // this same instance — per-channel state (pinned setlist banner, load
+      // error) stayed from the previous channel, and Back skipped it.
+      if (ch.id === channel.id) return;
+      if (!splitPane && navigation.push) navigation.push('Channel', { channel: ch, workspaceId });
+      else navigation.navigate('Channel', { channel: ch, workspaceId });
     }
-  }, [navigation, workspaceId]);
+  }, [navigation, workspaceId, channel.id, splitPane]);
+
+  const pinnedSetlistId = pinnedSetlist?.id;
+  const loadPinnedSetlistSongs = useCallback(async () => {
+    if (!pinnedSetlistId) return;
+    setSetlistLoadError(false);
+    try {
+      const data = await api.getSetlist(pinnedSetlistId);
+      setSetlistSongs(data.songs || []);
+    } catch (e) {
+      console.error('Failed to load pinned setlist songs:', e);
+      setSetlistLoadError(true);
+    }
+  }, [pinnedSetlistId]);
 
   // Submit report
   const handleSubmitReport = useCallback(async () => {
-    if (!reportReason.trim() || !actionMessage) {
-      Alert.alert('Error', 'Please provide a reason for your report.');
-      return;
-    }
+    // The Report button is disabled until a reason is typed, so there is no
+    // empty-reason Alert stacked on top of the modal any more.
+    if (!reportReason.trim() || !actionMessage) return;
     setReportSubmitting(true);
     try {
       await api.reportMessage(actionMessage.id, reportReason.trim());
@@ -1337,14 +1382,7 @@ export default function ChannelScreen({ navigation, route }) {
           <TouchableOpacity
             style={styles.setlistHeader}
             onPress={async () => {
-              if (!setlistExpanded && !setlistSongs) {
-                try {
-                  const data = await api.getSetlist(pinnedSetlist.id);
-                  setSetlistSongs(data.songs || []);
-                } catch (e) {
-                  console.error('Failed to load pinned setlist songs:', e);
-                }
-              }
+              if (!setlistExpanded && !setlistSongs) await loadPinnedSetlistSongs();
               setSetlistExpanded(prev => !prev);
             }}
             activeOpacity={0.7}
@@ -1358,7 +1396,19 @@ export default function ChannelScreen({ navigation, route }) {
           </TouchableOpacity>
           {setlistExpanded && (
             <ScrollView style={styles.setlistScroll}>
-              {!setlistSongs ? (
+              {setlistLoadError && !setlistSongs ? (
+                // Used to sit on "Loading..." forever when the fetch failed.
+                <TouchableOpacity
+                  onPress={loadPinnedSetlistSongs}
+                  style={{ minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Couldn't load songs. Retry"
+                >
+                  <Text style={[styles.setlistMsg, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
+                    Couldn't load songs. <Text style={{ color: colors.primary, fontWeight: '600' }}>Tap to retry</Text>
+                  </Text>
+                </TouchableOpacity>
+              ) : !setlistSongs ? (
                 <Text style={[styles.setlistMsg, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>Loading...</Text>
               ) : setlistSongs.length === 0 ? (
                 <Text style={[styles.setlistMsg, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>No songs in this setlist</Text>
@@ -1657,9 +1707,10 @@ export default function ChannelScreen({ navigation, route }) {
                 <Text style={{ color: colors.textPrimary }} maxFontSizeMultiplier={1.5}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modalButton, { backgroundColor: colors.error || '#dc2626', opacity: reportSubmitting ? 0.6 : 1 }]}
+                style={[styles.modalButton, { backgroundColor: colors.error || '#dc2626', opacity: (reportSubmitting || !reportReason.trim()) ? 0.5 : 1 }]}
                 onPress={handleSubmitReport}
-                disabled={reportSubmitting}
+                disabled={reportSubmitting || !reportReason.trim()}
+                accessibilityState={{ disabled: reportSubmitting || !reportReason.trim() }}
                 accessibilityRole="button"
                 accessibilityLabel={reportSubmitting ? 'Submitting report' : 'Submit report'}
               >

@@ -95,8 +95,9 @@ function ReactionUsersSheet({ visible, reactions, selectedEmoji, onClose }) {
       <Pressable
         style={styles.overlay}
         onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="Close reactions list"
+        // Not accessible itself: an accessible parent collapses its subtree
+        // into one VoiceOver element, hiding the list.
+        accessible={false}
       >
         <Pressable
           style={[
@@ -107,7 +108,9 @@ function ReactionUsersSheet({ visible, reactions, selectedEmoji, onClose }) {
             },
           ]}
           onPress={() => {}}
+          accessible={false}
           accessibilityViewIsModal
+          onAccessibilityEscape={onClose}
         >
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
           <Text style={[styles.title, { color: colors.textPrimary }]}>Reactions</Text>

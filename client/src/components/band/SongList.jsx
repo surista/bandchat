@@ -10,6 +10,7 @@ import useLongPress from '../../hooks/useLongPress';
 import Modal from '../common/Modal';
 import Skeleton from '../common/Skeleton';
 import ErrorMessage from '../common/ErrorMessage';
+import { clickableProps } from '../../utils/a11y';
 
 function PracticeIndicator({ songId, practiceSummary }) {
   const stat = practiceSummary?.songStats?.find(s => s.songId === songId);
@@ -134,12 +135,17 @@ const SongCard = memo(function SongCard({ song, onEdit, onDelete, onContextMenu,
   );
 });
 
-function SongList({ workspaceId, workspaceName, onSelectSong }) {
+function SongList({ workspaceId, workspaceName, onSelectSong, prefillSong = null }) {
   const toast = useToast();
   const [songs, setSongs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [showForm, setShowForm] = useState(false);
+  // `prefillSong` ({ title, url }) comes from "Add to Song Library" on a link
+  // preview: open the Add Song form straight away with those values filled in.
+  // Read once on mount; cleared when the form closes so a later "Add Song"
+  // starts blank.
+  const [showForm, setShowForm] = useState(() => !!prefillSong);
+  const [formPrefill, setFormPrefill] = useState(prefillSong);
   const [editingSong, setEditingSong] = useState(null);
   const [formInitialTab, setFormInitialTab] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -187,6 +193,7 @@ function SongList({ workspaceId, workspaceName, onSelectSong }) {
       }
       setShowForm(false);
       setEditingSong(null);
+      setFormPrefill(null);
     } catch (err) {
       throw err;
     }
@@ -699,7 +706,8 @@ function SongList({ workspaceId, workspaceName, onSelectSong }) {
               <div
                 key={song.id}
                 className="bg-[var(--color-bg-secondary)] rounded-md px-3 py-2.5 hover:bg-[var(--color-bg-tertiary)] transition-colors border border-[var(--color-border)] cursor-pointer group"
-                onClick={() => handleViewSong(song)}
+                {...clickableProps(() => handleViewSong(song))}
+                aria-label={`View ${song.title}`}
               >
                 <div className="flex items-start justify-between gap-1">
                   <div className="min-w-0 flex-1">
@@ -708,7 +716,7 @@ function SongList({ workspaceId, workspaceName, onSelectSong }) {
                       <div className="text-xs text-[var(--color-text-muted)] truncate">{song.artist}</div>
                     )}
                   </div>
-                  <div className="hidden sm:flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+                  <div className="hidden sm:flex gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex-shrink-0">
                     <button
                       onClick={(e) => { e.stopPropagation(); handleEditSong(song); }}
                       className="p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] text-xs"
@@ -775,7 +783,15 @@ function SongList({ workspaceId, workspaceName, onSelectSong }) {
                   >
                     <td className="py-2 px-2 text-[var(--color-text-muted)]">{i + 1}</td>
                     <td className="py-2 px-2">
-                      <span className="text-[var(--color-text-primary)] font-medium">{song.title}</span>
+                      {/* Real button so the row's "view song" action is reachable by
+                          keyboard without turning the <tr> itself into a control. */}
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); handleViewSong(song); }}
+                        className="text-[var(--color-text-primary)] font-medium text-left hover:underline"
+                      >
+                        {song.title}
+                      </button>
                       {song.shortName && (
                         <span className="text-[var(--color-text-muted)] text-xs italic ml-1.5">({song.shortName})</span>
                       )}
@@ -866,11 +882,13 @@ function SongList({ workspaceId, workspaceName, onSelectSong }) {
           song={editingSong}
           workspaceId={workspaceId}
           initialTab={formInitialTab}
+          prefill={editingSong ? null : formPrefill}
           onSave={handleSaveSong}
           onClose={() => {
             setShowForm(false);
             setEditingSong(null);
             setFormInitialTab(null);
+            setFormPrefill(null);
           }}
         />
       )}

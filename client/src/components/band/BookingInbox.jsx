@@ -4,6 +4,7 @@ import api from '../../services/api';
 import Skeleton from '../common/Skeleton';
 import ErrorMessage from '../common/ErrorMessage';
 import { useToast } from '../../context/ToastContext';
+import ConfirmDialog from '../common/ConfirmDialog';
 
 /**
  * Admin-only band view listing public booking requests submitted via the
@@ -24,6 +25,7 @@ function BookingInbox({ workspaceId, workspace }) {
   // see an explicit enable CTA instead of a misleadingly-live public URL.
   const [settings, setSettings] = useState(null); // { slug, bookingEnabled }
   const [savingSettings, setSavingSettings] = useState(false);
+  const [deleteId, setDeleteId] = useState(null); // booking pending delete confirmation
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -72,7 +74,6 @@ function BookingInbox({ workspaceId, workspace }) {
   };
 
   const remove = async (id) => {
-    if (!window.confirm('Delete this booking request? This cannot be undone.')) return;
     try {
       await api.request(`/bookings/${id}`, { method: 'DELETE' });
       setItems((prev) => prev.filter((b) => b.id !== id));
@@ -252,7 +253,7 @@ function BookingInbox({ workspaceId, workspace }) {
                     </button>
                   )}
                   <button
-                    onClick={() => remove(b.id)}
+                    onClick={() => setDeleteId(b.id)}
                     className="text-xs px-3 py-1.5 rounded bg-red-500/10 text-red-400 hover:bg-red-500/20 ml-auto"
                   >
                     Delete
@@ -263,6 +264,20 @@ function BookingInbox({ workspaceId, workspace }) {
           </ul>
         )}
       </div>
+
+      <ConfirmDialog
+        isOpen={deleteId !== null}
+        title="Delete Booking Request"
+        message="Delete this booking request? This cannot be undone."
+        confirmText="Delete"
+        confirmVariant="danger"
+        onConfirm={() => {
+          const id = deleteId;
+          setDeleteId(null);
+          remove(id);
+        }}
+        onCancel={() => setDeleteId(null)}
+      />
     </div>
   );
 }

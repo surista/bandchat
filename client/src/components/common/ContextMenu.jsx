@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { useEscapeToClose } from '../../hooks/useModalStack';
 
 /**
  * Reusable context menu component.
@@ -15,9 +16,6 @@ function ContextMenu({ isOpen, position, onClose, items }) {
   const menuRef = useRef(null);
   const [adjustedPos, setAdjustedPos] = useState(position);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
   // Filter to only visible items (memoized to avoid recreating on every render)
   const visibleItems = useMemo(
     () => items.filter(item => item.show !== false),
@@ -59,50 +57,49 @@ function ContextMenu({ isOpen, position, onClose, items }) {
     return () => document.body.classList.remove('context-menu-open');
   }, [isOpen]);
 
-  // Find next non-divider index in direction
-  const findNextIndex = useCallback((current, direction) => {
-    const len = visibleItems.length;
-    let next = current + direction;
-    // Wrap around
-    if (next >= len) next = 0;
-    if (next < 0) next = len - 1;
-    // Skip dividers
-    let attempts = 0;
-    while (visibleItems[next]?.divider && attempts < len) {
-      next += direction;
-      if (next >= len) next = 0;
-      if (next < 0) next = len - 1;
-      attempts++;
-    }
-    return next;
-  }, [visibleItems]);
+  const getMenuItems = useCallback(
+    () => Array.from(menuRef.current?.querySelectorAll('[role="menuitem"]') || []),
+    []
+  );
 
-  // Keyboard navigation
+  // Escape closes — via the shared overlay stack so a menu opened over a
+  // modal closes only the menu.
+  useEscapeToClose(isOpen, onClose);
+
+  // Keyboard navigation: roving DOM focus (not just a highlight class), so
+  // screen readers announce the item and Enter/Space activate it natively.
   const handleKeyDown = useCallback((e) => {
     if (!isOpen) return;
+    const menuItems = getMenuItems();
+    if (menuItems.length === 0) return;
+    const current = menuItems.indexOf(document.activeElement);
+    let next = null;
 
     switch (e.key) {
-      case 'Escape':
-        e.preventDefault();
-        onCloseRef.current();
-        break;
       case 'ArrowDown':
-        e.preventDefault();
-        setActiveIndex(prev => findNextIndex(prev, 1));
+        next = current < 0 ? 0 : (current + 1) % menuItems.length;
         break;
       case 'ArrowUp':
-        e.preventDefault();
-        setActiveIndex(prev => findNextIndex(prev, -1));
+        next = current < 0 ? menuItems.length - 1 : (current - 1 + menuItems.length) % menuItems.length;
         break;
-      case 'Enter':
-        e.preventDefault();
-        if (activeIndex >= 0 && activeIndex < visibleItems.length && !visibleItems[activeIndex].divider) {
-          visibleItems[activeIndex].onClick();
-          onCloseRef.current();
-        }
+      case 'Home':
+        next = 0;
         break;
+      case 'End':
+        next = menuItems.length - 1;
+        break;
+      case 'Tab':
+        // Keep focus inside the menu while it is open
+        next = e.shiftKey
+          ? (current <= 0 ? menuItems.length - 1 : current - 1)
+          : (current + 1) % menuItems.length;
+        break;
+      default:
+        return;
     }
-  }, [isOpen, activeIndex, visibleItems, findNextIndex]);
+    e.preventDefault();
+    menuItems[next]?.focus({ preventScroll: true });
+  }, [isOpen, getMenuItems]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -115,7 +112,32 @@ function ContextMenu({ isOpen, position, onClose, items }) {
     if (isOpen) setActiveIndex(-1);
   }, [isOpen]);
 
+  // Move focus into the menu on open and restore it on close.
+  useEffect(() => {
+    if (!isOpen) return;
+    const previouslyFocused = document.activeElement;
+    // On touch devices the menu is opened by long-press; pulling focus off a
+    // focused text input there would dismiss the on-screen keyboard. Arrow
+    // keys still move real focus if a keyboard is attached.
+    const coarsePointer = typeof window.matchMedia === 'function'
+      && window.matchMedia('(pointer: coarse)').matches;
+    if (!coarsePointer) {
+      getMenuItems()[0]?.focus({ preventScroll: true });
+    }
+    return () => {
+      // Restore only if focus was left stranded by the menu unmounting —
+      // never steal it back from where the chosen action sent it (an edit
+      // textarea, the reply input, a dialog).
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        previouslyFocused?.focus?.({ preventScroll: true });
+      }
+    };
+  }, [isOpen, getMenuItems]);
+
   if (!isOpen) return null;
+
+  const firstItemIndex = visibleItems.findIndex(item => !item.divider);
 
   return createPortal(
     <div
@@ -148,7 +170,9 @@ function ContextMenu({ isOpen, position, onClose, items }) {
             <button
               key={`${item.label}-${index}`}
               role="menuitem"
-              aria-current={index === activeIndex ? 'true' : undefined}
+              type="button"
+              tabIndex={index === activeIndex || (activeIndex === -1 && index === firstItemIndex) ? 0 : -1}
+              onFocus={() => setActiveIndex(index)}
               className={`context-menu-item ${isDanger ? 'context-menu-item--danger' : ''} ${index === activeIndex ? 'context-menu-item--active' : ''}`}
               onClick={() => {
                 item.onClick();

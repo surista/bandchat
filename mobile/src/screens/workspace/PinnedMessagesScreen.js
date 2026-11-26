@@ -103,6 +103,9 @@ export default function PinnedMessagesScreen({ navigation, route }) {
   const handleUnpin = useCallback(async (messageId) => {
     try {
       await api.unpinMessage(messageId);
+      // Don't wait for the socket echo — it never arrives if the socket is
+      // down, and the row would sit there looking un-unpinned.
+      setPins(prev => prev.filter(p => p.messageId !== messageId));
     } catch (err) {
       Alert.alert('Error', 'Failed to unpin message');
     }
@@ -165,7 +168,8 @@ export default function PinnedMessagesScreen({ navigation, route }) {
     );
   }
 
-  if (error) {
+  // A failed refresh shouldn't replace pins that are already on screen.
+  if (error && pins.length === 0) {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer]} edges={['bottom']}>
         <ErrorState message={error} onRetry={loadPins} />

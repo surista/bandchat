@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useHeaderHeight } from '@react-navigation/elements';
+import { usePreventRemove } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import { prepareImageForUpload } from '../../utils/prepareImageUpload';
 import { useAuth } from '../../context/AuthContext';
@@ -104,22 +105,19 @@ export default function EditProfileScreen({ navigation }) {
   const hasChanges = displayName.trim() !== (user?.displayName || '') ||
     (bio.trim() || '') !== (user?.bio || '');
 
-  // Prompt before navigating away with unsaved changes
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('beforeRemove', (e) => {
-      if (!hasChanges || saving) return;
-      e.preventDefault();
-      Alert.alert(
-        'Discard changes?',
-        'You have unsaved changes. Are you sure you want to leave without saving?',
-        [
-          { text: 'Keep editing', style: 'cancel' },
-          { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
-        ],
-      );
-    });
-    return unsubscribe;
-  }, [navigation, hasChanges, saving]);
+  // Prompt before navigating away with unsaved changes. usePreventRemove (not
+  // a raw 'beforeRemove' listener): on native-stack only this also blocks the
+  // native swipe-back / Android back gesture.
+  usePreventRemove(hasChanges && !saving, ({ data }) => {
+    Alert.alert(
+      'Discard changes?',
+      'You have unsaved changes. Are you sure you want to leave without saving?',
+      [
+        { text: 'Keep editing', style: 'cancel' },
+        { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(data.action) },
+      ],
+    );
+  });
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer]} edges={['bottom']}>

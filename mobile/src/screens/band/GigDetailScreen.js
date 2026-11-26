@@ -23,6 +23,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Calendar from 'expo-calendar';
 import { format, parseISO, formatDistanceToNow, differenceInHours } from 'date-fns';
 import { useHeaderHeight } from '@react-navigation/elements';
+import { usePreventRemove } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useSocket } from '../../context/SocketContext';
@@ -35,6 +36,7 @@ import ErrorState from '../../components/ErrorState';
 import { SkeletonList } from '../../components/SkeletonLoader';
 import { Image } from 'expo-image';
 import getCurrencySymbol from '../../utils/getCurrencySymbol';
+import { parseAmount } from '../../utils/parseAmount';
 import { Ionicons } from '@expo/vector-icons';
 import ActionSheet from '../../components/ActionSheet';
 import PressableRow from '../../components/PressableRow';
@@ -46,6 +48,8 @@ import { badgeColors } from '../../utils/badgeColors';
 import { updateWidgetGigData } from '../../services/widgetService';
 import { isSafeUrl } from '../../utils/urlSafety';
 import { MAX_AUDIO_SIZE } from '../../utils/fileValidation';
+import { MIN_TOUCH_TARGET } from '../../utils/touchTarget';
+import { isMultiDay, rollEndPastMidnight } from '../../utils/gigDates';
 
 const ATTENDEE_STATUSES = ['ATTENDING', 'MAYBE', 'NOT_ATTENDING'];
 const ATTENDEE_LABELS = { ATTENDING: 'Going', MAYBE: 'Maybe', NOT_ATTENDING: 'Not Going' };
@@ -226,35 +230,33 @@ export default function GigDetailScreen({ navigation, route }) {
     };
   }, [socket, gigId, toast]);
 
-  useEffect(() => {
-    const hasPendingComment = () => !!editingCommentId || newComment.trim().length > 0;
-    if (!hasPendingComment()) return;
-    const unsubscribe = navigation.addListener('beforeRemove', (e) => {
-      if (!hasPendingComment()) return;
-      e.preventDefault();
-      const message = editingCommentId
-        ? 'You have an unsaved comment edit. Discard it?'
-        : 'You have an unsent comment. Discard it?';
-      Alert.alert(
-        'Discard changes?',
-        message,
-        [
-          { text: 'Keep editing', style: 'cancel' },
-          {
-            text: 'Discard',
-            style: 'destructive',
-            onPress: () => {
-              setEditingCommentId(null);
-              setEditingCommentContent('');
-              setNewComment('');
-              navigation.dispatch(e.data.action);
-            },
+  // usePreventRemove (not a raw 'beforeRemove' listener + preventDefault):
+  // on native-stack only this also holds back the native swipe-back / Android
+  // back gesture — the listener alone let those pop the screen and lose the
+  // comment.
+  const hasPendingComment = !!editingCommentId || newComment.trim().length > 0;
+  usePreventRemove(hasPendingComment, ({ data }) => {
+    const message = editingCommentId
+      ? 'You have an unsaved comment edit. Discard it?'
+      : 'You have an unsent comment. Discard it?';
+    Alert.alert(
+      'Discard changes?',
+      message,
+      [
+        { text: 'Keep editing', style: 'cancel' },
+        {
+          text: 'Discard',
+          style: 'destructive',
+          onPress: () => {
+            setEditingCommentId(null);
+            setEditingCommentContent('');
+            setNewComment('');
+            navigation.dispatch(data.action);
           },
-        ],
-      );
-    });
-    return unsubscribe;
-  }, [navigation, editingCommentId, newComment]);
+        },
+      ],
+    );
+  });
 
   const reloadComments = useCallback(async () => {
     if (!gigId) return;
@@ -384,9 +386,12 @@ export default function GigDetailScreen({ navigation, route }) {
     if (Platform.OS === 'android') setShowTimePicker(null);
     if (event.type === 'dismissed') { setShowTimePicker(null); return; }
     if (selectedDate) setter(dateToTimeString(selectedDate));
-    // On iOS compact mode, dismiss after selection
-    if (Platform.OS === 'ios') setShowTimePicker(null);
+    // iOS: leave the compact picker mounted. It fires onChange for every
+    // wheel tick, so unmounting here closed the popover after the first one
+    // (pick the hour, picker vanishes, reopen for the minutes). Tapping the
+    // row again hides it.
   };
+  const toggleTimePicker = (field) => setShowTimePicker(prev => (prev === field ? null : field));
 
   const populateForm = useCallback((data) => {
     if (!data) return;
@@ -409,9 +414,9 @@ export default function GigDetailScreen({ navigation, route }) {
         const parsedEndDate = parseISO(data.endDate);
         setEndTime(format(parsedEndDate, 'HH:mm'));
         // Check if multi-day (different dates)
-        const startKey = data.date ? format(parseISO(data.date), 'yyyy-MM-dd') : '';
-        const endKey = format(parsedEndDate, 'yyyy-MM-dd');
-        if (startKey !== endKey) {
+        // A late finish (21:00 → 01:00) is stored on the next day but is
+        // still a single-day event.
+        if (data.date && isMultiDay(parseISO(data.date), parsedEndDate)) {
           setMultiDay(true);
           setEndDate(parsedEndDate);
         } else {
@@ -472,7 +477,7 @@ export default function GigDetailScreen({ navigation, route }) {
     const trimmedTitle = title.trim();
     if (!trimmedTitle) errors.title = 'Title is required';
     if (pay) {
-      const payNum = parseFloat(pay);
+      const payNum = parseAmount(pay);
       if (isNaN(payNum) || payNum < 0) errors.pay = 'Pay must be a valid number';
     }
     if (Object.keys(errors).length > 0) {
@@ -494,8 +499,13 @@ export default function GigDetailScreen({ navigation, route }) {
     const parsedEnd = endTime.trim() && timeRegex.test(endTime.trim())
       ? new Date(`${endDateStr}T${endTime.trim()}`)
       : null;
-    const endDateTime = (parsedEnd && !isNaN(parsedEnd.getTime()))
-      ? parsedEnd.toISOString()
+    // Single-day event whose end time is at/before its start runs past
+    // midnight — without this it was saved ending before it began.
+    const finalEnd = (parsedEnd && parsedStart && !(multiDay && endDate))
+      ? rollEndPastMidnight(parsedStart, parsedEnd)
+      : parsedEnd;
+    const endDateTime = (finalEnd && !isNaN(finalEnd.getTime()))
+      ? finalEnd.toISOString()
       : (multiDay && endDate ? new Date(`${endDateStr}T00:00`).toISOString() : null);
     const data = {
       title: trimmedTitle,
@@ -509,7 +519,7 @@ export default function GigDetailScreen({ navigation, route }) {
       venue: venue.trim() || null,
       address: address.trim() || null,
       venueId: selectedVenueId || null,
-      pay: pay ? parseFloat(pay) : null,
+      pay: pay ? parseAmount(pay) : null,
       notes: notes.trim() || null,
       ...(isAdmin && { isLocked }),
       // New tentative gig: announce it into the picked channels instead of
@@ -605,14 +615,17 @@ export default function GigDetailScreen({ navigation, route }) {
           try {
             await api.deleteGig(gigId);
             updateWidgetGigData();
-            navigation.goBack();
+            // Delete lives in the edit form — bypass the unsaved-changes
+            // guard, or a dirty form asks "Discard changes?" about a gig
+            // that no longer exists.
+            leaveWithoutPrompt(() => navigation.goBack());
           } catch (err) {
             Alert.alert('Error', 'Failed to delete event');
           }
         },
       },
     ]);
-  }, [gig, gigId, navigation]);
+  }, [gig, gigId, navigation, leaveWithoutPrompt]);
 
   const openMaps = useCallback(() => {
     const query = encodeURIComponent([gig?.venue, gig?.address].filter(Boolean).join(', '));
@@ -1061,38 +1074,40 @@ export default function GigDetailScreen({ navigation, route }) {
               <Text style={[styles.label, { color: colors.textSecondary }]}>Start Time</Text>
               <PressableRow
                 style={[styles.input, { backgroundColor: colors.bgTertiary, borderColor: colors.border, justifyContent: 'center', flexDirection: 'row', alignItems: 'center' }]}
-                onPress={() => setShowTimePicker('start')}
+                onPress={() => toggleTimePicker('start')}
                 onLongPress={startTime ? () => { setStartTime(''); selectionFeedback(); } : undefined}
                 accessibilityRole="button"
                 accessibilityLabel={`Start time: ${startTime || 'not set'}`}
-                accessibilityHint={startTime ? 'Long press to clear' : undefined}
+                accessibilityActions={startTime ? CLEAR_TIME_A11Y_ACTIONS : undefined}
+                onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'clear') { setStartTime(''); selectionFeedback(); } }}
               >
                 <Text style={{ color: startTime ? colors.textPrimary : colors.textSecondary, fontSize: 15, flex: 1 }}>
                   {startTime || 'Set time'}
                 </Text>
-                {startTime ? <Ionicons name="close-circle" size={16} color={colors.textSecondary} /> : null}
+                {startTime ? <ClearTimeButton size={16} color={colors.textSecondary} label={`Clear start time`} onClear={() => { setStartTime(''); selectionFeedback(); }} /> : null}
               </PressableRow>
               {showTimePicker === 'start' && (
-                <DateTimePicker value={timeStringToDate(startTime)} mode="time" display={Platform.OS === 'ios' ? 'compact' : 'default'} minuteInterval={5} onChange={handleTimeChange('start', setStartTime)} />
+                <DateTimePicker value={timeStringToDate(startTime)} mode="time" display={Platform.OS === 'ios' ? 'compact' : 'default'} themeVariant={mode === 'dark' ? 'dark' : 'light'} minuteInterval={5} onChange={handleTimeChange('start', setStartTime)} />
               )}
             </View>
             <View style={styles.rowField}>
               <Text style={[styles.label, { color: colors.textSecondary }]}>End Time</Text>
               <PressableRow
                 style={[styles.input, { backgroundColor: colors.bgTertiary, borderColor: colors.border, justifyContent: 'center', flexDirection: 'row', alignItems: 'center' }]}
-                onPress={() => setShowTimePicker('end')}
+                onPress={() => toggleTimePicker('end')}
                 onLongPress={endTime ? () => { setEndTime(''); selectionFeedback(); } : undefined}
                 accessibilityRole="button"
                 accessibilityLabel={`End time: ${endTime || 'not set'}`}
-                accessibilityHint={endTime ? 'Long press to clear' : undefined}
+                accessibilityActions={endTime ? CLEAR_TIME_A11Y_ACTIONS : undefined}
+                onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'clear') { setEndTime(''); selectionFeedback(); } }}
               >
                 <Text style={{ color: endTime ? colors.textPrimary : colors.textSecondary, fontSize: 15, flex: 1 }}>
                   {endTime || 'Set time'}
                 </Text>
-                {endTime ? <Ionicons name="close-circle" size={16} color={colors.textSecondary} /> : null}
+                {endTime ? <ClearTimeButton size={16} color={colors.textSecondary} label={`Clear end time`} onClear={() => { setEndTime(''); selectionFeedback(); }} /> : null}
               </PressableRow>
               {showTimePicker === 'end' && (
-                <DateTimePicker value={timeStringToDate(endTime)} mode="time" display={Platform.OS === 'ios' ? 'compact' : 'default'} minuteInterval={5} onChange={handleTimeChange('end', setEndTime)} />
+                <DateTimePicker value={timeStringToDate(endTime)} mode="time" display={Platform.OS === 'ios' ? 'compact' : 'default'} themeVariant={mode === 'dark' ? 'dark' : 'light'} minuteInterval={5} onChange={handleTimeChange('end', setEndTime)} />
               )}
             </View>
           </View>
@@ -1104,57 +1119,60 @@ export default function GigDetailScreen({ navigation, route }) {
                 <Text style={[styles.label, { color: colors.textSecondary, fontSize: 12 }]}>Sound Check</Text>
                 <PressableRow
                   style={[styles.input, { backgroundColor: colors.bgTertiary, borderColor: colors.border, justifyContent: 'center', flexDirection: 'row', alignItems: 'center' }]}
-                  onPress={() => setShowTimePicker('soundCheck')}
+                  onPress={() => toggleTimePicker('soundCheck')}
                   onLongPress={soundCheckTime ? () => { setSoundCheckTime(''); selectionFeedback(); } : undefined}
                   accessibilityRole="button"
                   accessibilityLabel={`Sound check: ${soundCheckTime || 'not set'}`}
-                  accessibilityHint={soundCheckTime ? 'Long press to clear' : undefined}
+                  accessibilityActions={soundCheckTime ? CLEAR_TIME_A11Y_ACTIONS : undefined}
+                  onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'clear') { setSoundCheckTime(''); selectionFeedback(); } }}
                 >
                   <Text style={{ color: soundCheckTime ? colors.textPrimary : colors.textSecondary, fontSize: 14, flex: 1 }}>
                     {soundCheckTime || 'Set'}
                   </Text>
-                  {soundCheckTime ? <Ionicons name="close-circle" size={14} color={colors.textSecondary} /> : null}
+                  {soundCheckTime ? <ClearTimeButton size={14} color={colors.textSecondary} label={`Clear sound check`} onClear={() => { setSoundCheckTime(''); selectionFeedback(); }} /> : null}
                 </PressableRow>
                 {showTimePicker === 'soundCheck' && (
-                  <DateTimePicker value={timeStringToDate(soundCheckTime)} mode="time" display={Platform.OS === 'ios' ? 'compact' : 'default'} minuteInterval={5} onChange={handleTimeChange('soundCheck', setSoundCheckTime)} />
+                  <DateTimePicker value={timeStringToDate(soundCheckTime)} mode="time" display={Platform.OS === 'ios' ? 'compact' : 'default'} themeVariant={mode === 'dark' ? 'dark' : 'light'} minuteInterval={5} onChange={handleTimeChange('soundCheck', setSoundCheckTime)} />
                 )}
               </View>
               <View style={[styles.rowField, { flex: 1 }]}>
                 <Text style={[styles.label, { color: colors.textSecondary, fontSize: 12 }]}>Doors</Text>
                 <PressableRow
                   style={[styles.input, { backgroundColor: colors.bgTertiary, borderColor: colors.border, justifyContent: 'center', flexDirection: 'row', alignItems: 'center' }]}
-                  onPress={() => setShowTimePicker('doors')}
+                  onPress={() => toggleTimePicker('doors')}
                   onLongPress={eventStartTime ? () => { setEventStartTime(''); selectionFeedback(); } : undefined}
                   accessibilityRole="button"
                   accessibilityLabel={`Doors: ${eventStartTime || 'not set'}`}
-                  accessibilityHint={eventStartTime ? 'Long press to clear' : undefined}
+                  accessibilityActions={eventStartTime ? CLEAR_TIME_A11Y_ACTIONS : undefined}
+                  onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'clear') { setEventStartTime(''); selectionFeedback(); } }}
                 >
                   <Text style={{ color: eventStartTime ? colors.textPrimary : colors.textSecondary, fontSize: 14, flex: 1 }}>
                     {eventStartTime || 'Set'}
                   </Text>
-                  {eventStartTime ? <Ionicons name="close-circle" size={14} color={colors.textSecondary} /> : null}
+                  {eventStartTime ? <ClearTimeButton size={14} color={colors.textSecondary} label={`Clear doors`} onClear={() => { setEventStartTime(''); selectionFeedback(); }} /> : null}
                 </PressableRow>
                 {showTimePicker === 'doors' && (
-                  <DateTimePicker value={timeStringToDate(eventStartTime)} mode="time" display={Platform.OS === 'ios' ? 'compact' : 'default'} minuteInterval={5} onChange={handleTimeChange('doors', setEventStartTime)} />
+                  <DateTimePicker value={timeStringToDate(eventStartTime)} mode="time" display={Platform.OS === 'ios' ? 'compact' : 'default'} themeVariant={mode === 'dark' ? 'dark' : 'light'} minuteInterval={5} onChange={handleTimeChange('doors', setEventStartTime)} />
                 )}
               </View>
               <View style={[styles.rowField, { flex: 1 }]}>
                 <Text style={[styles.label, { color: colors.textSecondary, fontSize: 12 }]}>Stage</Text>
                 <PressableRow
                   style={[styles.input, { backgroundColor: colors.bgTertiary, borderColor: colors.border, justifyContent: 'center', flexDirection: 'row', alignItems: 'center' }]}
-                  onPress={() => setShowTimePicker('stage')}
+                  onPress={() => toggleTimePicker('stage')}
                   onLongPress={performanceStartTime ? () => { setPerformanceStartTime(''); selectionFeedback(); } : undefined}
                   accessibilityRole="button"
                   accessibilityLabel={`Stage time: ${performanceStartTime || 'not set'}`}
-                  accessibilityHint={performanceStartTime ? 'Long press to clear' : undefined}
+                  accessibilityActions={performanceStartTime ? CLEAR_TIME_A11Y_ACTIONS : undefined}
+                  onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'clear') { setPerformanceStartTime(''); selectionFeedback(); } }}
                 >
                   <Text style={{ color: performanceStartTime ? colors.textPrimary : colors.textSecondary, fontSize: 14, flex: 1 }}>
                     {performanceStartTime || 'Set'}
                   </Text>
-                  {performanceStartTime ? <Ionicons name="close-circle" size={14} color={colors.textSecondary} /> : null}
+                  {performanceStartTime ? <ClearTimeButton size={14} color={colors.textSecondary} label={`Clear stage time`} onClear={() => { setPerformanceStartTime(''); selectionFeedback(); }} /> : null}
                 </PressableRow>
                 {showTimePicker === 'stage' && (
-                  <DateTimePicker value={timeStringToDate(performanceStartTime)} mode="time" display={Platform.OS === 'ios' ? 'compact' : 'default'} minuteInterval={5} onChange={handleTimeChange('stage', setPerformanceStartTime)} />
+                  <DateTimePicker value={timeStringToDate(performanceStartTime)} mode="time" display={Platform.OS === 'ios' ? 'compact' : 'default'} themeVariant={mode === 'dark' ? 'dark' : 'light'} minuteInterval={5} onChange={handleTimeChange('stage', setPerformanceStartTime)} />
                 )}
               </View>
             </View>
@@ -1220,13 +1238,13 @@ export default function GigDetailScreen({ navigation, route }) {
                 }}
                 onBlur={() => {
                   if (pay) {
-                    const n = parseFloat(pay);
+                    const n = parseAmount(pay);
                     if (isNaN(n) || n < 0) setFieldErrors(prev => ({ ...prev, pay: 'Pay must be a valid number' }));
                   }
                 }}
                 placeholder="0"
                 placeholderTextColor={colors.textSecondary}
-                keyboardType="numeric"
+                keyboardType="decimal-pad"
                 accessibilityLabel="Pay amount"
               />
               {fieldErrors.pay && <Text style={styles.fieldError}>{fieldErrors.pay}</Text>}
@@ -1293,8 +1311,8 @@ export default function GigDetailScreen({ navigation, route }) {
 
         {/* Type Picker */}
         <Modal visible={showTypePicker} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowTypePicker(false)}>
-          <TouchableOpacity style={styles.pickerOverlay} activeOpacity={1} onPress={() => setShowTypePicker(false)} accessibilityRole="button" accessibilityLabel="Close type picker">
-            <View style={[styles.pickerModal, { backgroundColor: colors.modalBg }]} accessibilityViewIsModal>
+          <TouchableOpacity style={styles.pickerOverlay} activeOpacity={1} onPress={() => setShowTypePicker(false)} accessible={false} accessibilityRole="button" accessibilityLabel="Close type picker">
+            <View style={[styles.pickerModal, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => setShowTypePicker(false)}>
               <Text style={[styles.pickerModalTitle, { color: colors.textPrimary }]} accessibilityRole="header">Event Type</Text>
               {GIG_TYPES.map(t => (
                 <PressableRow
@@ -1315,8 +1333,8 @@ export default function GigDetailScreen({ navigation, route }) {
 
         {/* Status Picker */}
         <Modal visible={showStatusPicker} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowStatusPicker(false)}>
-          <TouchableOpacity style={styles.pickerOverlay} activeOpacity={1} onPress={() => setShowStatusPicker(false)} accessibilityRole="button" accessibilityLabel="Close status picker">
-            <View style={[styles.pickerModal, { backgroundColor: colors.modalBg }]} accessibilityViewIsModal>
+          <TouchableOpacity style={styles.pickerOverlay} activeOpacity={1} onPress={() => setShowStatusPicker(false)} accessible={false} accessibilityRole="button" accessibilityLabel="Close status picker">
+            <View style={[styles.pickerModal, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 20 }]} accessibilityViewIsModal onAccessibilityEscape={() => setShowStatusPicker(false)}>
               <Text style={[styles.pickerModalTitle, { color: colors.textPrimary }]} accessibilityRole="header">Status</Text>
               {GIG_STATUSES.map(s => (
                 <PressableRow
@@ -1424,7 +1442,7 @@ export default function GigDetailScreen({ navigation, route }) {
             try {
               const s = parseISO(gig.date);
               const e = gig.endDate ? parseISO(gig.endDate) : null;
-              const isMulti = e && format(s, 'yyyy-MM-dd') !== format(e, 'yyyy-MM-dd');
+              const isMulti = e && isMultiDay(s, e);
               if (isMulti) {
                 return `${format(s, 'dd-MMM-yyyy')} \u2013 ${format(e, 'dd-MMM-yyyy')}`;
               }
@@ -1768,7 +1786,7 @@ export default function GigDetailScreen({ navigation, route }) {
             </Text>
             <PressableRow
               onPress={reloadComments}
-              style={{ alignSelf: 'flex-start', paddingHorizontal: 16, paddingVertical: 10, minHeight: 44, justifyContent: 'center', borderRadius: 8, backgroundColor: colors.bgTertiary }}
+              style={{ alignSelf: 'flex-start', paddingHorizontal: 16, paddingVertical: 10, minHeight: MIN_TOUCH_TARGET, justifyContent: 'center', borderRadius: 8, backgroundColor: colors.bgTertiary }}
               accessibilityRole="button"
               accessibilityLabel="Retry loading comments"
             >
@@ -1895,6 +1913,30 @@ export default function GigDetailScreen({ navigation, route }) {
       onClose={() => setActionSheetCommentId(null)}
     />
     </KeyboardAvoidingView>
+  );
+}
+
+const CLEAR_TIME_A11Y_ACTIONS = [{ name: 'clear', label: 'Clear time' }];
+
+// The clear (x) inside a time field. It used to be a bare icon inside the
+// field's single Pressable, so tapping it opened the picker and clearing
+// needed an undiscoverable long-press. Its own Pressable takes the touch
+// instead; hitSlop grows the target without changing the field's layout
+// (the three gig-time columns are too narrow for a full-size button).
+// VoiceOver reaches clearing through the field's "Clear time" custom action,
+// since the field is a single accessible element.
+function ClearTimeButton({ size, color, label, onClear }) {
+  const vertical = Math.max(0, (MIN_TOUCH_TARGET - size) / 2);
+  return (
+    <Pressable
+      onPress={onClear}
+      hitSlop={{ top: vertical, bottom: vertical, left: 10, right: 14 }}
+      style={({ pressed }) => (pressed ? { opacity: 0.5 } : null)}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <Ionicons name="close-circle" size={size} color={color} />
+    </Pressable>
   );
 }
 
@@ -2115,7 +2157,7 @@ const styles = StyleSheet.create({
   viewSubLabel: { fontSize: 12, marginBottom: 4 },
   fieldLabel: { fontSize: 11, fontWeight: '600', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 },
   pickerContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 8, borderRadius: 8, borderWidth: 1 },
-  paddingChip: { paddingHorizontal: 12, paddingVertical: 12, borderRadius: 8, minWidth: 48, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  paddingChip: { paddingHorizontal: 12, paddingVertical: 12, borderRadius: 8, minWidth: 48, minHeight: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   paddingChipText: { fontSize: 12, fontWeight: '600' },
   mediaSectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   mediaStrip: { gap: 8, marginBottom: 10 },
@@ -2140,7 +2182,7 @@ const styles = StyleSheet.create({
   commentMeta: { fontSize: 11 },
   commentBody: { fontSize: 15, lineHeight: 21, marginTop: 4 },
   commentActions: { flexDirection: 'row', gap: 16, marginTop: 8, alignItems: 'center' },
-  commentLink: { fontSize: 13, fontWeight: '600', minHeight: 44, paddingHorizontal: 8, paddingVertical: 12, textAlignVertical: 'center' },
+  commentLink: { fontSize: 13, fontWeight: '600', minHeight: MIN_TOUCH_TARGET, paddingHorizontal: 8, paddingVertical: 12, textAlignVertical: 'center' },
   commentInput: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, minHeight: 60, maxHeight: 120, textAlignVertical: 'top' },
   commentBtn: { paddingHorizontal: 16, paddingVertical: 12, borderRadius: 8, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   commentBtnText: { color: '#fff', fontSize: 14, fontWeight: '600' },
@@ -2194,7 +2236,8 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     padding: 20,
-    paddingBottom: 40,
+    // Bottom padding is applied inline from the safe-area inset (the sheet
+    // sits behind Android's navigation bar under edge-to-edge).
   },
   pickerModalTitle: { fontSize: 18, fontWeight: '700', marginBottom: 12 },
   pickerOption: {

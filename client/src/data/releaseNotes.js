@@ -16,6 +16,25 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.80',
+    date: '2026-11-26',
+    items: [
+      { kind: 'fixed', text: 'Messages written while offline are no longer sent twice.' },
+      { kind: 'fixed', text: 'Unread badges keep updating for channels you have already opened, and the app reconnects by itself after losing its connection.' },
+      { kind: 'fixed', text: 'Tapping a notification opens the right place, including when the app was closed.' },
+      { kind: 'fixed', text: 'Events that finish after midnight are saved and shown correctly.' },
+      { kind: 'fixed', text: 'Amounts typed with a comma (12,50 or 1,500) are saved correctly in the band kitty and event pay.' },
+      { kind: 'fixed', text: 'Opening the app with no connection no longer shows the login screen.' },
+      { kind: 'fixed', text: 'Invite links opened before signing in are remembered after you log in or sign up.' },
+      { kind: 'fixed', text: 'Android: going back while filling in a contact, band member, announcement or poll asks before discarding it.' },
+      { kind: 'fixed', text: 'iPhone: the event time picker stays open while you set the hour and the minutes.' },
+      { kind: 'fixed', text: 'Recordings and voice messages play even when the iPhone ring switch is off.' },
+      { kind: 'fixed', text: 'Admins can remove members and reset passwords again.' },
+      { kind: 'fixed', text: 'The stage plot editor tells you when a change could not be saved.' },
+      { kind: 'fixed', text: 'Login and sign-up screens are readable in light mode.' },
+    ],
+  },
+  {
     version: '1.07.79',
     date: '2026-11-20',
     items: [

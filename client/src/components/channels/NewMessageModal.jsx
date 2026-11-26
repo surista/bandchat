@@ -64,10 +64,13 @@ function NewMessageModal({ workspace, user, onStartDM, onClose }) {
               >
                 {u.displayName || 'Unknown'}
                 <button
+                  type="button"
                   onClick={() => handleRemove(u.id)}
-                  className="hover:text-white ml-0.5"
+                  // before: pseudo-element extends the hit area to ~44px without growing the chip
+                  className="relative hover:text-white ml-0.5 before:absolute before:-inset-3.5 before:content-['']"
+                  aria-label={`Remove ${u.displayName || 'member'}`}
                 >
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 </button>

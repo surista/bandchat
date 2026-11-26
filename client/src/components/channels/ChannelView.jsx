@@ -18,6 +18,8 @@ import MemberProfile from '../common/MemberProfile';
 import SlashCommandPicker from '../messages/SlashCommandPicker';
 import useOnlineStatus from '../../hooks/useOnlineStatus';
 import { useToast } from '../../context/ToastContext';
+import { useEscapeToClose, useDialogFocus } from '../../hooks/useModalStack';
+import { onActivateKey } from '../../utils/a11y';
 
 /**
  * Main channel view component displaying messages and input.
@@ -31,7 +33,7 @@ import { useToast } from '../../context/ToastContext';
  */
 function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThreadId, onOpenSearch, onStartDM, onMuteChannel, onAddToLibrary, channels, onSelectChannel, onSplitRight, handlesDeepLinks = true }) {
   const { user } = useAuth();
-  const { socket, joinChannel, leaveChannel, startTyping, stopTyping, presenceMap } = useSocket();
+  const { socket, joinChannel, startTyping, stopTyping, presenceMap } = useSocket();
   const isOnline = useOnlineStatus();
   const toast = useToast();
   const [messages, setMessages] = useState([]);
@@ -83,6 +85,17 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
   const [descriptionDraft, setDescriptionDraft] = useState('');
   const [slashCommandType, setSlashCommandType] = useState(null);
   const [showSetlistPicker, setShowSetlistPicker] = useState(false);
+  // Side panels / popover: Escape closes the topmost one; focus moves into a
+  // panel when it opens and back to its trigger when it closes.
+  const membersPanelRef = useRef(null);
+  const pinnedPanelRef = useRef(null);
+  useEscapeToClose(showMembers, () => setShowMembers(false));
+  useEscapeToClose(showPinned, () => setShowPinned(false));
+  useEscapeToClose(showSetlistPicker, () => setShowSetlistPicker(false));
+  useDialogFocus(showMembers, membersPanelRef);
+  useDialogFocus(showPinned, pinnedPanelRef);
+  // Screen-reader announcement for messages arriving from other people.
+  const [liveAnnouncement, setLiveAnnouncement] = useState(null); // { id, text }
   const [setlistPickerList, setSetlistPickerList] = useState([]);
   const [loadError, setLoadError] = useState(null);
   const [setlistExpanded, setSetlistExpanded] = useState(false);
@@ -314,7 +327,11 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
 
     return () => {
       cancelled = true;
-      leaveChannel(channel.id);
+      // Deliberately no leaveChannel() here. The server joins every channel
+      // room on connect, and message:new / message:reply go only to those
+      // rooms — leaving when the view switched channels stopped the sidebar's
+      // unread badges for every channel visited this session until the next
+      // reconnect.
       if (typingTimeoutRef.current) {
         clearTimeout(typingTimeoutRef.current);
       }
@@ -619,6 +636,10 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
 
       // Mark as read if it's not our message
       if (message.author?.id !== userIdRef.current) {
+        setLiveAnnouncement({
+          id: message.id,
+          text: `${message.author?.displayName || 'Someone'}: ${message.content || 'sent an attachment'}`,
+        });
         api.markChannelRead(channelIdRef.current);
       }
     }
@@ -887,9 +908,12 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
   const handleEditMessage = async (messageId, content) => {
     try {
       await api.updateMessage(messageId, content);
+      return true;
     } catch (err) {
       console.error('Failed to edit message:', err);
-      toast.error('Failed to edit message');
+      toast.error(err.message || 'Failed to edit message');
+      // Tell MessageList to stay in edit mode and keep the draft.
+      return false;
     }
   };
 
@@ -943,7 +967,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
       <div className="h-14 border-b border-[var(--color-border)] px-4 flex items-center shrink-0">
         {channel.isDirect ? (
           <>
-            <div className="relative mr-2">
+            <div className="relative mr-2 flex-shrink-0">
               <div className="w-8 h-8 rounded-full bg-[var(--color-bg-tertiary)] flex items-center justify-center text-[var(--color-text-primary)] font-medium">
                 {channel.otherMembers?.[0]?.displayName?.charAt(0).toUpperCase() || '?'}
               </div>
@@ -955,8 +979,8 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
                 }`} />
               )}
             </div>
-            <div>
-              <h2 className="text-[var(--color-text-primary)] font-semibold leading-tight">
+            <div className="min-w-0">
+              <h2 className="text-[var(--color-text-primary)] font-semibold leading-tight truncate">
                 {channel.otherMembers?.map(m => m.displayName).join(', ') || 'Direct Message'}
               </h2>
               {channel.otherMembers?.[0]?.id && presenceMap[channel.otherMembers[0].id] === 'online' && (
@@ -972,7 +996,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
             <span className="text-[var(--color-text-muted)] mr-2">
               {channel.isPrivate ? '🔒' : '#'}
             </span>
-            <h2 className="text-[var(--color-text-primary)] font-semibold">{channel.name}</h2>
+            <h2 className="text-[var(--color-text-primary)] font-semibold truncate min-w-0">{channel.name}</h2>
             {editingDescription ? (
               <input
                 autoFocus
@@ -1014,13 +1038,19 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
               <span
                 className={`ml-4 text-[var(--color-text-muted)] text-sm truncate hidden md:inline ${isAdmin ? 'cursor-pointer hover:text-[var(--color-text-secondary)]' : ''}`}
                 onClick={isAdmin ? () => { setDescriptionDraft(channel.description || ''); setEditingDescription(true); } : undefined}
+                {...(isAdmin ? {
+                  role: 'button',
+                  tabIndex: 0,
+                  'aria-label': channel.description ? `Edit topic: ${channel.description}` : 'Add a topic',
+                  onKeyDown: onActivateKey(() => { setDescriptionDraft(channel.description || ''); setEditingDescription(true); }),
+                } : {})}
               >
                 {channel.description || (isAdmin ? 'Add a topic...' : '')}
               </span>
             )}
           </>
         )}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1 flex-shrink-0">
           <button
             onClick={async () => {
               const newMuted = !channel.muted;
@@ -1029,9 +1059,10 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
                 onMuteChannel?.(channel.id, newMuted);
               } catch (err) {
                 if (import.meta.env.DEV) console.error('Failed to toggle mute:', err);
+                toast.error(err.message || `Failed to ${newMuted ? 'mute' : 'unmute'} channel`);
               }
             }}
-            className={`p-2.5 rounded hover:bg-[var(--color-bg-tertiary)] transition-colors ${channel.muted ? 'text-yellow-500' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'}`}
+            className={`p-2.5 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded hover:bg-[var(--color-bg-tertiary)] transition-colors ${channel.muted ? 'text-yellow-500' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'}`}
             title={channel.muted ? 'Unmute channel' : 'Mute channel'}
             aria-label={channel.muted ? 'Unmute channel' : 'Mute channel'}
           >
@@ -1049,7 +1080,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
           {onOpenSearch && (
             <button
               onClick={onOpenSearch}
-              className="p-2.5 rounded hover:bg-[var(--color-bg-tertiary)] transition-colors text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hidden md:block"
+              className="p-2.5 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded hover:bg-[var(--color-bg-tertiary)] transition-colors text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] !hidden md:!inline-flex"
               title="Search messages"
               aria-label="Search messages"
             >
@@ -1060,7 +1091,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
           )}
           <button
             onClick={() => setShowPinned(prev => !prev)}
-            className={`p-2.5 rounded hover:bg-[var(--color-bg-tertiary)] transition-colors relative ${showPinned ? 'text-[var(--color-text-primary)] bg-[var(--color-bg-tertiary)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'}`}
+            className={`p-2.5 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded hover:bg-[var(--color-bg-tertiary)] transition-colors relative ${showPinned ? 'text-[var(--color-text-primary)] bg-[var(--color-bg-tertiary)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'}`}
             title="Pinned messages"
             aria-label="Pinned messages"
           >
@@ -1086,10 +1117,13 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
                     setSetlistPickerList(data);
                   } catch (e) {
                     console.error('Failed to load setlists for picker:', e);
+                    // Don't open an empty picker that reads as "No setlists yet"
+                    toast.error(e.message || 'Failed to load setlists');
+                    return;
                   }
                   setShowSetlistPicker(true);
                 }}
-                className={`p-2.5 rounded hover:bg-[var(--color-bg-tertiary)] transition-colors ${showSetlistPicker ? 'text-[var(--color-text-primary)] bg-[var(--color-bg-tertiary)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'}`}
+                className={`p-2.5 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded hover:bg-[var(--color-bg-tertiary)] transition-colors ${showSetlistPicker ? 'text-[var(--color-text-primary)] bg-[var(--color-bg-tertiary)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'}`}
                 title="Pin a setlist"
                 aria-label="Pin a setlist"
               >
@@ -1110,6 +1144,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
                             await api.pinSetlist(channel.id, s.id);
                           } catch (e) {
                             console.error('Failed to pin setlist:', e);
+                            toast.error(e.message || 'Failed to pin setlist');
                           }
                           setShowSetlistPicker(false);
                         }}
@@ -1129,7 +1164,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
           )}
           <button
             onClick={() => setShowMembers(prev => !prev)}
-            className={`p-2.5 rounded hover:bg-[var(--color-bg-tertiary)] transition-colors ${showMembers ? 'text-[var(--color-text-primary)] bg-[var(--color-bg-tertiary)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'}`}
+            className={`p-2.5 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded hover:bg-[var(--color-bg-tertiary)] transition-colors ${showMembers ? 'text-[var(--color-text-primary)] bg-[var(--color-bg-tertiary)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'}`}
             title="Members"
             aria-label="Members"
           >
@@ -1140,7 +1175,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
           {onSplitRight && (
             <button
               onClick={onSplitRight}
-              className="p-2.5 rounded hover:bg-[var(--color-bg-tertiary)] transition-colors text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hidden lg:block"
+              className="p-2.5 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded hover:bg-[var(--color-bg-tertiary)] transition-colors text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] !hidden lg:!inline-flex"
               title="Open in split view (pin this channel to the right pane)"
               aria-label="Open in split view"
             >
@@ -1168,6 +1203,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
           <div className="px-4 py-2 flex items-center justify-between">
             <button
               className="flex items-center gap-2 text-sm flex-1 text-left"
+              aria-expanded={setlistExpanded}
               onClick={async () => {
                 if (!setlistExpanded && !setlistSongs) {
                   try {
@@ -1175,6 +1211,9 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
                     setSetlistSongs(data.songs || []);
                   } catch (e) {
                     console.error('Failed to load pinned setlist songs:', e);
+                    // Stay collapsed rather than showing a perpetual "Loading..."
+                    toast.error(e.message || 'Failed to load setlist songs');
+                    return;
                   }
                 }
                 setSetlistExpanded(prev => !prev);
@@ -1197,6 +1236,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
                     setSetlistSongs(null);
                   } catch (e) {
                     console.error('Failed to unpin setlist:', e);
+                    toast.error(e.message || 'Failed to unpin setlist');
                   }
                 }}
                 className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] ml-2"
@@ -1338,20 +1378,31 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
         )}
       </div>
 
-      {/* Typing Indicator */}
-      {typingUsers.length > 0 && (
-        <div className="px-4 py-2 text-[var(--color-text-muted)] text-sm">
-          <span className="inline-flex items-center gap-1">
-            <span className="typing-dot w-1.5 h-1.5 bg-[var(--color-text-muted)] rounded-full" />
-            <span className="typing-dot w-1.5 h-1.5 bg-[var(--color-text-muted)] rounded-full" />
-            <span className="typing-dot w-1.5 h-1.5 bg-[var(--color-text-muted)] rounded-full" />
-          </span>
-          <span className="ml-2">
-            {typingUsers.map(u => u.displayName).join(', ')}{' '}
-            {typingUsers.length === 1 ? 'is' : 'are'} typing...
-          </span>
-        </div>
-      )}
+      {/* Announces messages from other people to screen readers. A dedicated
+          region rather than aria-live on the message list: the list also
+          changes when older pages load, messages are edited, or reactions
+          land, and none of that should be read out. */}
+      <div className="sr-only" role="log" aria-live="polite" aria-relevant="additions">
+        {liveAnnouncement && <div key={liveAnnouncement.id}>{liveAnnouncement.text}</div>}
+      </div>
+
+      {/* Typing Indicator — the live wrapper stays mounted so its content
+          appearing is announced; the dots are decorative. */}
+      <div role="status" aria-live="polite">
+        {typingUsers.length > 0 && (
+          <div className="px-4 py-2 text-[var(--color-text-muted)] text-sm">
+            <span className="inline-flex items-center gap-1" aria-hidden="true">
+              <span className="typing-dot w-1.5 h-1.5 bg-[var(--color-text-muted)] rounded-full" />
+              <span className="typing-dot w-1.5 h-1.5 bg-[var(--color-text-muted)] rounded-full" />
+              <span className="typing-dot w-1.5 h-1.5 bg-[var(--color-text-muted)] rounded-full" />
+            </span>
+            <span className="ml-2">
+              {typingUsers.map(u => u.displayName).join(', ')}{' '}
+              {typingUsers.length === 1 ? 'is' : 'are'} typing...
+            </span>
+          </div>
+        )}
+      </div>
 
       {/* Message Input */}
       <MessageInput
@@ -1372,7 +1423,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
       {showMembers && (
         <>
           <div className="fixed inset-0 z-40 bg-black/50 md:bg-transparent" onClick={() => setShowMembers(false)} />
-          <div className="fixed inset-0 z-50 md:left-auto md:w-80 md:border-l md:border-[var(--color-border)] safe-area-top bg-[var(--color-bg-secondary)]">
+          <div ref={membersPanelRef} tabIndex={-1} role="dialog" aria-label="Channel members" className="fixed inset-0 z-50 md:left-auto md:w-80 md:border-l md:border-[var(--color-border)] safe-area-top bg-[var(--color-bg-secondary)] outline-none">
             <ChannelMembersPanel
               channel={channel}
               workspace={workspace}
@@ -1386,7 +1437,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
       {showPinned && (
         <>
           <div className="fixed inset-0 z-40 bg-black/50 md:bg-transparent" onClick={() => setShowPinned(false)} />
-          <div className="fixed inset-0 z-50 md:left-auto md:w-80 md:border-l md:border-[var(--color-border)] safe-area-top bg-[var(--color-bg-secondary)]">
+          <div ref={pinnedPanelRef} tabIndex={-1} role="dialog" aria-label="Pinned messages" className="fixed inset-0 z-50 md:left-auto md:w-80 md:border-l md:border-[var(--color-border)] safe-area-top bg-[var(--color-bg-secondary)] outline-none">
             <PinnedMessagesPanel
               pinnedMessages={pinnedMessages}
               onUnpin={handleUnpinMessage}

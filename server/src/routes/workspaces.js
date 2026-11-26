@@ -14,6 +14,22 @@ import { isAllowedUploadUrl } from '../lib/validateUrl.js';
 import { emitBadgeUpdate } from '../lib/unreadCount.js';
 
 const router = express.Router();
+
+// Workspace rows carry secrets that only admins (invite code + counters) or
+// nobody on the client (the website deploy hook -- a bearer URL that triggers
+// rebuilds) should receive. Spreading the raw row into a response handed all
+// of them to every member, so a member about to be removed could keep the
+// invite code and walk back in.
+function publicWorkspaceFields(workspace, role) {
+  const { websiteDeployHook: _deployHook, ...rest } = workspace;
+  if (role !== 'ADMIN') {
+    delete rest.inviteCode;
+    delete rest.inviteCodeExpiresAt;
+    delete rest.inviteMaxUses;
+    delete rest.inviteUsedCount;
+  }
+  return rest;
+}
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
 // Rate limiter for invite code join attempts (5 per 15 minutes per IP)
@@ -169,7 +185,7 @@ router.get('/', authenticate, async (req, res) => {
     }
 
     res.json(validWorkspaces.map((wm) => ({
-      ...wm.workspace,
+      ...publicWorkspaceFields(wm.workspace, wm.role),
       effectivePlan: getEffectivePlan(wm.workspace),
       planLimits: serializePlanLimits(getPlanLimits(wm.workspace)),
       role: wm.role,
@@ -609,7 +625,7 @@ router.post('/join/:inviteCode', inviteJoinLimiter, authenticate, async (req, re
 
     logAudit('workspace.member_joined', { actorId: req.user.id, targetId: workspace.id });
 
-    res.json(updatedWorkspace);
+    res.json(publicWorkspaceFields(updatedWorkspace, 'MEMBER'));
   } catch (error) {
     console.error('Join workspace error:', error);
     res.status(500).json({ error: 'Failed to join workspace' });

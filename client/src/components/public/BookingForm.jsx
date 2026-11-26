@@ -116,7 +116,7 @@ function BookingForm() {
 
   return (
     <div className="min-h-screen bg-[var(--color-bg-primary)] text-[var(--color-text-primary)]">
-      <main className="max-w-xl mx-auto px-4 sm:px-6 py-10">
+      <main id="main-content" tabIndex={-1} className="max-w-xl mx-auto px-4 sm:px-6 py-10">
         <header className="mb-8">
           <p className="text-sm uppercase tracking-wider text-[var(--color-text-muted)] mb-2">Book</p>
           <h1 className="text-3xl sm:text-4xl font-bold break-words">{band.bandName}</h1>

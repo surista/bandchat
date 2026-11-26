@@ -52,13 +52,21 @@ export class ApiService {
       // cookie-only behavior rather than crash.
     }
     // Clean up legacy tokens from localStorage (one-time migration).
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('refreshToken');
+    // Guarded: storage access can throw (Safari private mode, blocked
+    // storage) and this runs at module load — an unwrapped throw here would
+    // take the whole app down before anything renders.
+    try {
+      localStorage.removeItem('accessToken');
+      localStorage.removeItem('refreshToken');
+    } catch {}
     // _hasSession indicates we may have a valid session.
     this._hasSession = false;
     this._refreshPromise = null;
     // In-memory response cache: endpoint -> { data, timestamp }
     this._cache = new Map();
+    // Listeners notified when the session is cleared (locally or by another
+    // tab's broadcast) so AuthContext can drop its user state.
+    this._authClearedListeners = new Set();
 
     // Cross-tab sync. Refresh tokens are single-use and rotate with no grace
     // period (server deletes the old one the moment a new one is issued), but
@@ -107,7 +115,34 @@ export class ApiService {
       try {
         sessionStorage.removeItem('refreshToken');
       } catch {}
+      // Another tab logged out (or its session died). Without this the tab
+      // keeps rendering the workspace with a live socket and no tokens.
+      this._notifyAuthCleared();
     }
+  }
+
+  /**
+   * Subscribe to "session cleared" notifications. Returns an unsubscribe fn.
+   * Fires for both local clearTokens() and cross-tab 'clear' broadcasts.
+   */
+  onAuthCleared(listener) {
+    this._authClearedListeners.add(listener);
+    return () => this._authClearedListeners.delete(listener);
+  }
+
+  _notifyAuthCleared() {
+    for (const listener of this._authClearedListeners) {
+      try { listener(); } catch {}
+    }
+  }
+
+  /** Ask the service worker to drop its offline API cache (songs/channels). */
+  _clearServiceWorkerApiCache() {
+    try {
+      if (typeof navigator !== 'undefined') {
+        navigator.serviceWorker?.controller?.postMessage({ type: 'LOGOUT' });
+      }
+    } catch {}
   }
 
   isTokenExpiringSoon() {
@@ -145,6 +180,8 @@ export class ApiService {
       sessionStorage.removeItem('refreshToken');
     } catch {}
     this._authChannel?.postMessage({ type: 'clear' });
+    this._clearServiceWorkerApiCache();
+    this._notifyAuthCleared();
   }
 
   async request(endpoint, options = {}) {

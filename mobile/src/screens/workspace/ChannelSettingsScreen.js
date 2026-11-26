@@ -22,6 +22,7 @@ import { useTheme } from '../../context/ThemeContext';
 import api from '../../services/api';
 import { format } from 'date-fns';
 import { useLayout } from '../../hooks/useLayout';
+import ErrorState from '../../components/ErrorState';
 
 export default function ChannelSettingsScreen({ navigation, route }) {
   const { channel, workspaceId } = route.params;
@@ -62,6 +63,11 @@ export default function ChannelSettingsScreen({ navigation, route }) {
     });
   }, [navigation, colors]);
 
+  // A failed load used to fall through to the settings UI with an empty
+  // member list and no admin controls, as if that were the real state.
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
   useEffect(() => {
     const loadData = async () => {
       try {
@@ -75,14 +81,15 @@ export default function ChannelSettingsScreen({ navigation, route }) {
         setWorkspaceMembers(ws.members || []);
         const membership = ws.members?.find(m => m.userId === user?.id);
         setIsAdmin(membership?.role === 'ADMIN');
+        setLoadError(false);
       } catch (err) {
-        // silently fail
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
     };
     loadData();
-  }, [channel.id, workspaceId, user?.id]);
+  }, [channel.id, workspaceId, user?.id, reloadKey]);
 
   const isGeneral = channelData.name === 'general';
 
@@ -119,6 +126,19 @@ export default function ChannelSettingsScreen({ navigation, route }) {
   }, [saving, newName, channelData.name, channel.id]);
 
   // Leave channel
+
+  // Leave / delete: go back to the channel list that's already in the stack.
+  // navigate('Workspace') from here *pushes a second copy* (React Navigation 7
+  // only reuses a route when it's focused), leaving the dead channel and this
+  // screen underneath it and a header with no workspace name.
+  const returnToWorkspace = useCallback(() => {
+    const existing = navigation.getState()?.routes?.find(r => r.name === 'Workspace');
+    if (existing) {
+      navigation.popTo('Workspace', existing.params);
+    } else {
+      navigation.navigate('Workspace', { id: workspaceId });
+    }
+  }, [navigation, workspaceId]);
   const handleLeave = useCallback(() => {
     Alert.alert('Leave Channel', `Are you sure you want to leave #${channelData.name}?`, [
       { text: 'Cancel', style: 'cancel' },
@@ -128,14 +148,14 @@ export default function ChannelSettingsScreen({ navigation, route }) {
         onPress: async () => {
           try {
             await api.removeChannelMember(channel.id, user.id);
-            navigation.navigate('Workspace', { id: workspaceId });
+            returnToWorkspace();
           } catch (err) {
             Alert.alert('Error', err.message || 'Failed to leave channel');
           }
         },
       },
     ]);
-  }, [channelData.name, channel.id, user?.id, navigation, workspaceId]);
+  }, [channelData.name, channel.id, user?.id, returnToWorkspace]);
 
   // Delete channel
   const handleDelete = useCallback(() => {
@@ -150,7 +170,7 @@ export default function ChannelSettingsScreen({ navigation, route }) {
           onPress: async () => {
             try {
               await api.deleteChannel(channel.id);
-              navigation.navigate('Workspace', { id: workspaceId });
+              returnToWorkspace();
             } catch (err) {
               Alert.alert('Error', err.message || 'Failed to delete channel');
             }
@@ -158,7 +178,7 @@ export default function ChannelSettingsScreen({ navigation, route }) {
         },
       ]
     );
-  }, [channelData.name, channel.id, navigation, workspaceId]);
+  }, [channelData.name, channel.id, returnToWorkspace]);
 
   // Add member
   const handleAddMember = useCallback(async (userId) => {
@@ -206,6 +226,19 @@ export default function ChannelSettingsScreen({ navigation, route }) {
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={colors.primary} />
         </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer]} edges={['bottom']}>
+        <ErrorState
+          iconName="cloud-offline-outline"
+          title="Couldn't load channel settings"
+          message="Check your connection and try again."
+          onRetry={() => { setLoading(true); setReloadKey(k => k + 1); }}
+        />
       </SafeAreaView>
     );
   }

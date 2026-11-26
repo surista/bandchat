@@ -2,21 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-.skip-to-content {
-  position: absolute;
-  left: -9999px;
-  top: 0;
-  z-index: 9999;
-  padding: 8px 16px;
-  background: var(--color-primary);
-  color: #fff;
-  font-weight: 600;
-  border-radius: 0 0 4px 0;
-}
-.skip-to-content:focus {
-  left: 0;
-}
-
 :root {
   --color-sidebar: #3F0E40;
   --color-sidebar-hover: #350d36;
@@ -181,6 +166,23 @@ nav,
 
 .typing-dot:nth-child(3) {
   animation-delay: 0.4s;
+}
+
+/* Reduced motion: stop decorative/looping motion. Spinners are slowed rather
+   than frozen so they still read as "loading". */
+@media (prefers-reduced-motion: reduce) {
+  .typing-dot,
+  .animate-pulse,
+  .animate-bounce,
+  .animate-ping,
+  .animate-slide-up,
+  .unread-divider,
+  .offline-banner {
+    animation: none !important;
+  }
+  .animate-spin {
+    animation-duration: 3s !important;
+  }
 }
 
 /* Sidebar channel hover - increased tap targets for mobile */
@@ -455,16 +457,17 @@ input:focus, textarea:focus {
 [data-mode="light"] .hover\:text-white:hover { color: var(--color-text-primary) !important; }
 [data-mode="light"] .placeholder-gray-400::placeholder { color: var(--color-text-secondary) !important; }
 
-/* --- Colored text: 400→600, 300→700, 200→800 for light-bg contrast --- */
+/* --- Colored text: 400→600 (700 where the 600 shade fails 4.5:1 on white:
+   green/yellow/orange/cyan/emerald), 300→700, 200→800 for light-bg contrast --- */
 [data-mode="light"] .text-blue-400 { color: #2563eb !important; }
 [data-mode="light"] .text-red-400 { color: #dc2626 !important; }
-[data-mode="light"] .text-green-400 { color: #16a34a !important; }
-[data-mode="light"] .text-yellow-400 { color: #ca8a04 !important; }
+[data-mode="light"] .text-green-400 { color: #15803d !important; }
+[data-mode="light"] .text-yellow-400 { color: #a16207 !important; }
 [data-mode="light"] .text-purple-400 { color: #9333ea !important; }
-[data-mode="light"] .text-orange-400 { color: #ea580c !important; }
-[data-mode="light"] .text-cyan-400 { color: #0891b2 !important; }
+[data-mode="light"] .text-orange-400 { color: #c2410c !important; }
+[data-mode="light"] .text-cyan-400 { color: #0e7490 !important; }
 [data-mode="light"] .text-pink-400 { color: #db2777 !important; }
-[data-mode="light"] .text-emerald-400 { color: #059669 !important; }
+[data-mode="light"] .text-emerald-400 { color: #047857 !important; }
 [data-mode="light"] .text-indigo-400 { color: #4f46e5 !important; }
 [data-mode="light"] .text-blue-300 { color: #1d4ed8 !important; }
 [data-mode="light"] .text-red-300 { color: #b91c1c !important; }
@@ -480,6 +483,13 @@ input:focus, textarea:focus {
 [data-mode="light"] .text-blue-200 { color: #1e40af !important; }
 [data-mode="light"] .text-purple-200 { color: #6b21a8 !important; }
 [data-mode="light"] .text-yellow-100 { color: #713f12 !important; }
+/* slack-blue (#36C5F0) is ~2:1 on white — links, Save, unread-reply counts */
+[data-mode="light"] .text-slack-blue { color: #0369a1 !important; }
+/* #channel mention pill */
+[data-mode="light"] .text-teal-300,
+[data-mode="light"] .text-teal-400 { color: #0f766e !important; }
+[data-mode="light"] .bg-teal-900\/50 { background-color: #ccfbf1 !important; }
+[data-mode="light"] .hover\:bg-teal-800\/50:hover { background-color: #99f6e4 !important; }
 
 /* --- Borders --- */
 [data-mode="light"] .border-gray-700,
@@ -561,6 +571,68 @@ input:focus, textarea:focus {
 [data-mode="light"] [data-sidebar] .text-yellow-400 { color: #facc15 !important; }
 [data-mode="light"] [data-sidebar] .text-purple-400 { color: #c084fc !important; }
 [data-mode="light"] [data-sidebar] .text-orange-400 { color: #fb923c !important; }
+
+/* --- Always-dark surfaces (auth pages, full-screen loading states) ---
+   These pages are designed dark (bg-gray-950 / bg-slack-purple wrappers) and
+   have no light variant, but the light-mode overrides above still rewrote
+   their text to near-black — "BandChat" / "Loading..." rendered dark-on-dark.
+   Add `data-dark-surface` to the wrapper: it re-points the semantic variables
+   at the dark palette (which is what most overrides above resolve through)
+   and restores the handful of overrides that hardcode a light value. */
+[data-mode="light"] [data-dark-surface] {
+  color-scheme: dark;
+  --color-bg-primary: #111827;
+  --color-bg-secondary: #1f2937;
+  --color-bg-tertiary: #374151;
+  --color-text-primary: #ffffff;
+  --color-text-secondary: #d1d5db;
+  --color-text-muted: #b8c0cc;
+  --color-border: #374151;
+  --color-bg-hover: rgba(255, 255, 255, 0.06);
+  --color-bg-overlay: rgba(17, 24, 39, 0.5);
+}
+[data-mode="light"] [data-dark-surface] .text-gray-400 { color: #9ca3af !important; }
+[data-mode="light"] [data-dark-surface] .bg-gray-600 { background-color: #4b5563 !important; }
+[data-mode="light"] [data-dark-surface] .bg-gray-500 { background-color: #6b7280 !important; }
+[data-mode="light"] [data-dark-surface] .hover\:bg-gray-600:hover { background-color: #4b5563 !important; }
+[data-mode="light"] [data-dark-surface] .hover\:bg-gray-500:hover { background-color: #6b7280 !important; }
+[data-mode="light"] [data-dark-surface] .border-gray-800 { border-color: #1f2937 !important; }
+[data-mode="light"] [data-dark-surface] .border-gray-500 { border-color: #6b7280 !important; }
+[data-mode="light"] [data-dark-surface] .border-red-800,
+[data-mode="light"] [data-dark-surface] .border-red-700 { border-color: #991b1b !important; }
+[data-mode="light"] [data-dark-surface] .border-red-500 { border-color: #ef4444 !important; }
+[data-mode="light"] [data-dark-surface] .border-green-500 { border-color: #22c55e !important; }
+[data-mode="light"] [data-dark-surface] .border-green-700 { border-color: #15803d !important; }
+[data-mode="light"] [data-dark-surface] .bg-red-900\/50 { background-color: rgba(127, 29, 29, 0.5) !important; }
+[data-mode="light"] [data-dark-surface] .bg-red-900\/20 { background-color: rgba(127, 29, 29, 0.2) !important; }
+[data-mode="light"] [data-dark-surface] .bg-green-900\/50 { background-color: rgba(20, 83, 45, 0.5) !important; }
+[data-mode="light"] [data-dark-surface] .text-green-400 { color: #4ade80 !important; }
+[data-mode="light"] [data-dark-surface] .text-green-300 { color: #86efac !important; }
+[data-mode="light"] [data-dark-surface] .text-red-400 { color: #f87171 !important; }
+[data-mode="light"] [data-dark-surface] .text-red-300 { color: #fca5a5 !important; }
+[data-mode="light"] [data-dark-surface] .text-red-200 { color: #fecaca !important; }
+[data-mode="light"] [data-dark-surface] .text-green-200 { color: #bbf7d0 !important; }
+[data-mode="light"] [data-dark-surface] .text-blue-400 { color: #60a5fa !important; }
+[data-mode="light"] [data-dark-surface] .text-yellow-400 { color: #facc15 !important; }
+[data-mode="light"] [data-dark-surface] .btn-secondary { background-color: #3f3f46 !important; color: #ffffff !important; }
+[data-mode="light"] [data-dark-surface] .btn-secondary:hover { background-color: #6b7280 !important; }
+
+/* Row actions that are revealed on hover. Hover doesn't exist on touch
+   screens, and an opacity-0 control is invisible to keyboard users, so:
+   always visible where there is no hover, and on hover devices shown on
+   group hover OR when the control (or something inside it) has focus. */
+@media (hover: hover) and (pointer: fine) {
+  .reveal-on-hover {
+    opacity: 0;
+    transition: opacity 150ms;
+  }
+  .group:hover .reveal-on-hover,
+  [class*="group/"]:hover .reveal-on-hover,
+  .reveal-on-hover:focus-visible,
+  .reveal-on-hover:focus-within {
+    opacity: 1;
+  }
+}
 
 /* Unread message divider */
 .unread-divider {
@@ -793,7 +865,8 @@ body.context-menu-open {
     left: 16px;
     right: 16px;
     max-width: none;
-    bottom: 72px;
+    /* Clear the 64px MobileNav plus the home-indicator inset it pads by */
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -816,9 +889,10 @@ body.context-menu-open {
   animation: toast-out 0.2s ease-in forwards;
 }
 
-.toast--success { background: rgba(22, 163, 74, 0.92); }
+/* 700-level: white text on green-600/amber-600 fails 4.5:1 */
+.toast--success { background: rgba(21, 128, 61, 0.92); }
 .toast--error   { background: rgba(220, 38, 38, 0.92); }
-.toast--warning { background: rgba(217, 119, 6, 0.92); }
+.toast--warning { background: rgba(180, 83, 9, 0.92); }
 .toast--info    { background: rgba(37, 99, 235, 0.92); }
 
 .toast-icon {

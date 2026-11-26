@@ -1,5 +1,7 @@
 # Workspace-Scoped Backup & Restore Plan
 
+**Status:** Shipped in v1.04.89 (2026-03-14): `createWorkspaceBackup` / `listWorkspaceBackups` / `previewWorkspaceBackup` / `restoreWorkspaceBackup` / `cleanupWorkspaceBackups` in `server/src/services/backup.js`, admin routes (`POST /api/admin/workspaces/:workspaceId/backup`, `GET /api/admin/workspaces/:workspaceId/backups`, `/api/admin/workspace-backups/{preview,restore,download}`), the workspace-backup section of the admin dashboard Backups tab, and StagePlot added to the full backup. Still in place as of v1.07.79. The plan below is kept as written.
+
 ## Problem
 
 The current backup system (`server/src/services/backup.js`) is all-or-nothing. `createBackup()` dumps every record from every table. `restoreFromBackup()` truncates the entire database and re-inserts everything. If one band accidentally deletes their songs, the only recovery option destroys all other workspaces' data and replaces it with a potentially stale snapshot.

@@ -204,6 +204,24 @@ router.post('/workspace/:workspaceId', authenticate, apiLimiter, isWorkspaceMemb
       return res.status(400).json({ error: 'Invalid channel name' });
     }
 
+    // DM channels are stored as `dm-<userId>-<userId>` in the same
+    // (workspaceId, name) namespace. A regular channel squatting on that name
+    // made the real DM impossible to create, permanently.
+    if (channelName.startsWith('dm-')) {
+      return res.status(400).json({ error: 'Channel names cannot start with "dm-"' });
+    }
+
+    // A group id from the request must belong to this workspace.
+    if (groupId) {
+      const group = await prisma.channelGroup.findFirst({
+        where: { id: String(groupId), workspaceId: req.params.workspaceId },
+        select: { id: true }
+      });
+      if (!group) {
+        return res.status(400).json({ error: 'Channel group not found in this workspace' });
+      }
+    }
+
     // Check if channel name already exists in workspace
     const existing = await prisma.channel.findFirst({
       where: {
@@ -276,7 +294,15 @@ router.post('/workspace/:workspaceId', authenticate, apiLimiter, isWorkspaceMemb
 
     // Notify workspace members via socket
     const io = req.app.get('io');
-    io.to(`workspace:${req.params.workspaceId}`).emit('channel:created', channel);
+    if (channel.isPrivate) {
+      // A private channel's name, description and member list are for its
+      // members only -- not the whole workspace room.
+      for (const userId of membersToAdd) {
+        io.to(`user:${userId}`).emit('channel:created', channel);
+      }
+    } else {
+      io.to(`workspace:${req.params.workspaceId}`).emit('channel:created', channel);
+    }
 
     logAudit('channel.created', { actorId: req.user.id, targetId: channel.id, metadata: { name: channel.name, workspaceId: req.params.workspaceId } });
 
@@ -373,6 +399,10 @@ router.put('/:channelId', authenticate, isChannelMember, async (req, res) => {
       sanitizedName = name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
       if (!sanitizedName) {
         return res.status(400).json({ error: 'Channel name must contain at least one alphanumeric character' });
+      }
+      // Reserved for DM channels -- see the create handler.
+      if (sanitizedName.startsWith('dm-')) {
+        return res.status(400).json({ error: 'Channel names cannot start with "dm-"' });
       }
     }
 

@@ -2,7 +2,7 @@ import express from 'express';
 import { authenticate, isWorkspaceMember } from '../middleware/auth.js';
 import { syncLimiter } from '../middleware/rateLimit.js';
 import prisma from '../lib/prisma.js';
-import { deleteFile, isR2Url } from '../lib/storage.js';
+import { deleteUploadedFiles } from '../lib/uploadRefs.js';
 import { safeDecrementStorage } from './uploads.js';
 
 const router = express.Router();
@@ -99,6 +99,12 @@ router.get('/:workspaceId/pull', authenticate, isWorkspaceMember, syncLimiter, a
         where: {
           workspaceId,
           ...(sinceFilter && { updatedAt: sinceFilter }),
+          // Same visibility rule as GET /gigs/workspace/:id -- personal events
+          // are only for their creator.
+          OR: [
+            { isPersonal: false },
+            { isPersonal: true, createdById: req.user.id },
+          ],
         },
         include: {
           attendees: {
@@ -168,9 +174,10 @@ router.post('/:workspaceId/push', authenticate, isWorkspaceMember, async (req, r
             results.push({ tempId: entityId, status: 'error', error: 'Invalid channel ID' });
             continue;
           }
-          // Verify user is channel member
+          // Verify user is channel member, and that the channel is in the
+          // workspace this sync request is for.
           const membership = await prisma.channelMember.findFirst({
-            where: { channelId: payload.channelId, userId: req.user.id },
+            where: { channelId: payload.channelId, userId: req.user.id, channel: { workspaceId: req.params.workspaceId } },
           });
           if (!membership) {
             results.push({ tempId: entityId, status: 'error', error: 'Not a channel member' });
@@ -213,9 +220,20 @@ router.post('/:workspaceId/push', authenticate, isWorkspaceMember, async (req, r
               results.push({ tempId: entityId, status: 'error', error: 'Not a channel member' });
               continue;
             }
-            // Check if user is author or workspace admin
+            // Check if user is author or workspace admin. The role must come
+            // from the MESSAGE's workspace: taking it from the URL let an admin
+            // of any workspace (anyone can create one) delete other people's
+            // messages in every channel they belong to elsewhere.
+            const msgChannel = await prisma.channel.findUnique({
+              where: { id: msg.channelId },
+              select: { workspaceId: true },
+            });
+            if (!msgChannel || msgChannel.workspaceId !== req.params.workspaceId) {
+              results.push({ tempId: entityId, status: 'error', error: 'Message not in this workspace' });
+              continue;
+            }
             const wsMembership = await prisma.workspaceMember.findUnique({
-              where: { userId_workspaceId: { userId: req.user.id, workspaceId: req.params.workspaceId } },
+              where: { userId_workspaceId: { userId: req.user.id, workspaceId: msgChannel.workspaceId } },
             });
             if (msg.authorId !== req.user.id && wsMembership?.role !== 'ADMIN') {
               results.push({ tempId: entityId, status: 'error', error: 'Cannot delete this message' });
@@ -226,16 +244,12 @@ router.post('/:workspaceId/push', authenticate, isWorkspaceMember, async (req, r
               where: { messageId: entityId },
               select: { url: true, thumbnailUrl: true, size: true },
             });
+            // Mirrors the online delete path in messages.js — the thumbnail is
+            // a separate R2 object and leaks if only the original is removed.
+            const deletedUrls = await deleteUploadedFiles(attachments.flatMap(att => [att.url, att.thumbnailUrl]));
             let freedBytes = 0;
-            for (const att of attachments) {
-              // Mirrors the online delete path in messages.js — the thumbnail is
-              // a separate R2 object and leaks if only the original is removed.
-              for (const url of [att.url, att.thumbnailUrl]) {
-                if (url && isR2Url(url)) {
-                  try { await deleteFile(url); } catch { /* best effort */ }
-                }
-              }
-              freedBytes += att.size || 0;
+            for (const url of deletedUrls) {
+              freedBytes += attachments.find(att => att.url === url)?.size || 0;
             }
             if (freedBytes > 0) {
               const channel = await prisma.channel.findUnique({ where: { id: msg.channelId }, select: { workspaceId: true } });

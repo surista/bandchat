@@ -1,6 +1,7 @@
 import express from 'express';
 import { authenticate, isWorkspaceMember } from '../middleware/auth.js';
 import { apiLimiter } from '../middleware/rateLimit.js';
+import { idsBelongToWorkspace } from '../lib/workspaceScope.js';
 import prisma from '../lib/prisma.js';
 
 const router = express.Router();
@@ -60,8 +61,13 @@ router.post('/workspace/:workspaceId', authenticate, apiLimiter, isWorkspaceMemb
     if (name.length > 200) return res.status(400).json({ error: 'Name must be 200 characters or less' });
     if (description && description.length > 5000) return res.status(400).json({ error: 'Description must be 5,000 characters or less' });
 
-    if (!songIds || songIds.length < 2) {
+    if (!Array.isArray(songIds) || songIds.length < 2) {
       return res.status(400).json({ error: 'At least 2 songs are required for a medley' });
+    }
+    // The medley response includes each full song row, so a song id from
+    // another workspace would hand back that band's song.
+    if (songIds.length > 50 || !(await idsBelongToWorkspace('song', songIds, req.params.workspaceId))) {
+      return res.status(400).json({ error: 'One or more songs not found in this workspace' });
     }
 
     const medley = await prisma.medley.create({
@@ -189,8 +195,11 @@ router.put('/:medleyId', authenticate, apiLimiter, async (req, res) => {
 
     // If songIds provided, update the songs
     if (songIds !== undefined) {
-      if (songIds.length < 2) {
+      if (!Array.isArray(songIds) || songIds.length < 2) {
         return res.status(400).json({ error: 'At least 2 songs are required for a medley' });
+      }
+      if (songIds.length > 50 || !(await idsBelongToWorkspace('song', songIds, existing.workspaceId))) {
+        return res.status(400).json({ error: 'One or more songs not found in this workspace' });
       }
 
       // Delete existing songs and recreate atomically
@@ -255,8 +264,8 @@ router.put('/:medleyId/reorder', authenticate, apiLimiter, async (req, res) => {
   try {
     const { songIds } = req.body;
 
-    if (!songIds || songIds.length < 2) {
-      return res.status(400).json({ error: 'At least 2 songs are required' });
+    if (!Array.isArray(songIds) || songIds.length < 2 || songIds.length > 50) {
+      return res.status(400).json({ error: 'Between 2 and 50 songs are required' });
     }
 
     const medley = await prisma.medley.findUnique({

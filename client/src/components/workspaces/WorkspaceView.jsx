@@ -15,6 +15,8 @@ import UpgradePrompt from '../common/UpgradePrompt';
 import Modal from '../common/Modal';
 import { useTheme } from '../../context/ThemeContext';
 import useSwipeGesture from '../../hooks/useSwipeGesture';
+import { useEscapeToClose, useDialogFocus } from '../../hooks/useModalStack';
+import { useToast } from '../../context/ToastContext';
 import getInitial from '../../utils/getInitial';
 
 // Error component for failed chunk loads
@@ -191,6 +193,7 @@ function WorkspaceView() {
   const { user, logout } = useAuth();
   const { socket, joinWorkspace } = useSocket();
   const { setActiveWorkspaceId } = useTheme();
+  const toast = useToast();
   const [workspace, setWorkspace] = useState(null);
   const [channels, setChannels] = useState([]);
   const [channelGroups, setChannelGroups] = useState([]);
@@ -210,6 +213,9 @@ function WorkspaceView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState(null);
+  const searchDialogRef = useRef(null);
+  const mobilePanelRef = useRef(null);
   const [searchChannelFilter, setSearchChannelFilter] = useState('');
   const [searchAuthorFilter, setSearchAuthorFilter] = useState('');
   const [directMessages, setDirectMessages] = useState([]);
@@ -260,6 +266,7 @@ function WorkspaceView() {
     // notifications work both on cold mount and on cross-workspace nav.
     const urlView = new URLSearchParams(window.location.search).get('view');
     setActiveBandView(urlView && BAND_VIEW_COMPONENTS[urlView] ? urlView : null);
+    setBandViewProps(null);
     loadWorkspace();
   }, [workspaceId]);
 
@@ -317,22 +324,27 @@ function WorkspaceView() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  const closeSearch = useCallback(() => {
+    setShowSearch(false);
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchError(null);
+    setSearchChannelFilter('');
+    setSearchAuthorFilter('');
+  }, []);
+
   // Esc closes the search modal (it's a fullscreen <div role=dialog>, not a
   // <Modal>, so it doesn't get the Modal component's built-in Esc handler).
-  useEffect(() => {
-    if (!showSearch) return;
-    const onEsc = (e) => {
-      if (e.key === 'Escape') {
-        setShowSearch(false);
-        setSearchQuery('');
-        setSearchResults([]);
-        setSearchChannelFilter('');
-        setSearchAuthorFilter('');
-      }
-    };
-    window.addEventListener('keydown', onEsc);
-    return () => window.removeEventListener('keydown', onEsc);
-  }, [showSearch]);
+  // Goes through the shared overlay stack so only the topmost overlay closes.
+  useEscapeToClose(showSearch, closeSearch);
+  useDialogFocus(showSearch, searchDialogRef);
+
+  // Mobile DMs / Activity full-screen panels: Esc returns to the home tab,
+  // focus moves into the panel on open and back to the nav on close.
+  const mobilePanelOpen = mobileTab === 'dms' || mobileTab === 'activity';
+  const closeMobilePanel = useCallback(() => setMobileTab('home'), []);
+  useEscapeToClose(mobilePanelOpen, closeMobilePanel);
+  useDialogFocus(mobilePanelOpen, mobilePanelRef);
 
   useEffect(() => {
     if (socket) {
@@ -701,6 +713,7 @@ function WorkspaceView() {
       setMobileTab('home');
     } catch (err) {
       console.error('Failed to start DM:', err);
+      toast.error(err.message || 'Failed to start conversation');
     }
   };
 
@@ -727,8 +740,11 @@ function WorkspaceView() {
       const channel = await api.createChannel(workspaceId, { name, isPrivate, groupId });
       // Channel will be added via socket event
       setSelectedChannel(channel);
+      return true;
     } catch (err) {
       console.error('Failed to create channel:', err);
+      toast.error(err.message || 'Failed to create channel');
+      return false;
     }
   };
 
@@ -736,8 +752,11 @@ function WorkspaceView() {
     try {
       await api.createChannelGroup(workspaceId, name);
       // Group will be added via socket event
+      return true;
     } catch (err) {
       console.error('Failed to create group:', err);
+      toast.error(err.message || 'Failed to create group');
+      return false;
     }
   };
 
@@ -777,6 +796,7 @@ function WorkspaceView() {
       setShowSearch(false);
       setSearchQuery('');
       setSearchResults([]);
+      setSearchError(null);
     }
     if (tab === 'home') {
       setSidebarOpen(true);
@@ -789,6 +809,7 @@ function WorkspaceView() {
     e.preventDefault();
     if (!searchQuery.trim()) return;
     setSearchLoading(true);
+    setSearchError(null);
     try {
       const results = await api.searchMessages(
         workspaceId,
@@ -799,6 +820,9 @@ function WorkspaceView() {
       setSearchResults(results);
     } catch (err) {
       if (import.meta.env.DEV) console.error('Search failed:', err);
+      // Don't let a failed search masquerade as "No results found"
+      setSearchResults([]);
+      setSearchError(err.message || 'Search failed');
     } finally {
       setSearchLoading(false);
     }
@@ -1026,7 +1050,7 @@ function WorkspaceView() {
       />
 
       {/* Main Content */}
-      <div ref={swipeRef} id="main-content" role="main" aria-label="Workspace content" className="flex-1 flex flex-col pb-16 md:pb-0 min-h-0">
+      <div ref={swipeRef} id="main-content" role="main" aria-label="Workspace content" className="flex-1 flex flex-col pb-[calc(4rem+env(safe-area-inset-bottom,0px))] md:pb-0 min-h-0">
         {/* Mobile Header */}
         <div className="md:hidden flex items-center gap-3 p-3 border-b border-gray-700 bg-gray-900 safe-area-top">
           <button
@@ -1034,9 +1058,10 @@ function WorkspaceView() {
               setSidebarOpen(true);
               setMobileTab('home');
             }}
-            className="p-2 text-gray-300 hover:text-white hover:bg-gray-700 rounded"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-300 hover:text-white hover:bg-gray-700 rounded"
+            aria-label="Open sidebar"
           >
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
@@ -1050,9 +1075,10 @@ function WorkspaceView() {
           </span>
           <button
             onClick={() => setShowSearch(true)}
-            className="p-2 text-gray-300 hover:text-white hover:bg-gray-700 rounded"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-300 hover:text-white hover:bg-gray-700 rounded"
+            aria-label="Search messages"
           >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
             </svg>
           </button>
@@ -1119,10 +1145,10 @@ function WorkspaceView() {
                   }
                 }}
                 onAddToLibrary={(url, title) => {
-                  setSelectedChannel(null);
-                  setActiveBandView('songs');
-                  // Store pre-fill data for SongForm
-                  sessionStorage.setItem('prefillSong', JSON.stringify({ title: title || '', referenceUrl: url }));
+                  // Open the Songs view with the Add Song form pre-filled
+                  // (SongList reads `prefillSong` once on mount; 'songs' is a
+                  // keyed view so this always remounts it).
+                  handleSelectBandView('songs', { prefillSong: { title: title || '', url } });
                 }}
                 channels={channels}
                 onSelectChannel={(ch) => {
@@ -1392,18 +1418,12 @@ function WorkspaceView() {
 
       {/* Search Modal */}
       {showSearch && (
-        <div role="dialog" aria-modal="true" aria-label="Search messages" className="fixed inset-0 bg-gray-900 z-50 flex flex-col pb-16 md:pb-0 safe-area-top">
+        <div ref={searchDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Search messages" className="fixed inset-0 bg-gray-900 z-50 flex flex-col pb-[calc(4rem+env(safe-area-inset-bottom,0px))] md:pb-0 safe-area-top">
           <div className="p-3 border-b border-gray-700 space-y-3">
             <div className="flex items-center gap-3">
               <button
-                onClick={() => {
-                  setShowSearch(false);
-                  setSearchQuery('');
-                  setSearchResults([]);
-                  setSearchChannelFilter('');
-                  setSearchAuthorFilter('');
-                }}
-                className="p-2 text-gray-300 hover:text-white"
+                onClick={closeSearch}
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-300 hover:text-white"
                 aria-label="Close search"
                 title="Close search"
               >
@@ -1471,6 +1491,13 @@ function WorkspaceView() {
                 </svg>
                 Searching...
               </div>
+            ) : searchError ? (
+              <div role="alert" className="text-center mt-8">
+                <p className="text-red-400 mb-3">Search failed: {searchError}</p>
+                <button type="button" onClick={handleSearch} className="btn btn-secondary">
+                  Try again
+                </button>
+              </div>
             ) : searchResults.length === 0 ? (
               <div className="text-center text-gray-400 mt-8">
                 {searchQuery ? 'No results found' : 'Search for messages across all channels'}
@@ -1485,11 +1512,7 @@ function WorkspaceView() {
                       if (channel) {
                         setSelectedChannel(channel);
                         setSelectedThread(null);
-                        setShowSearch(false);
-                        setSearchQuery('');
-                        setSearchResults([]);
-                        setSearchChannelFilter('');
-                        setSearchAuthorFilter('');
+                        closeSearch();
                         // Jump straight to the matched message: ?msg= is picked up by
                         // ChannelView/MessageList to scroll-to-and-highlight it. If the
                         // match is a thread reply, ?thread= also auto-opens the thread
@@ -1521,13 +1544,14 @@ function WorkspaceView() {
 
       {/* DMs Panel */}
       {mobileTab === 'dms' && (
-        <div className="fixed inset-0 bg-gray-900 z-40 flex flex-col md:hidden pb-16 safe-area-top">
+        <div ref={mobilePanelRef} tabIndex={-1} role="dialog" aria-label="Direct Messages" className="fixed inset-0 bg-gray-900 z-40 flex flex-col md:hidden pb-[calc(4rem+env(safe-area-inset-bottom,0px))] safe-area-top outline-none">
           <div className="flex items-center gap-3 p-3 border-b border-gray-700">
             <button
               onClick={() => setMobileTab('home')}
-              className="p-2 text-gray-300 hover:text-white"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-300 hover:text-white"
+              aria-label="Close direct messages"
             >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>
@@ -1588,13 +1612,14 @@ function WorkspaceView() {
 
       {/* Activity Panel - Unread Messages */}
       {mobileTab === 'activity' && (
-        <div className="fixed inset-0 bg-gray-900 z-40 flex flex-col md:hidden pb-16 safe-area-top">
+        <div ref={mobilePanelRef} tabIndex={-1} role="dialog" aria-label="Activity" className="fixed inset-0 bg-gray-900 z-40 flex flex-col md:hidden pb-[calc(4rem+env(safe-area-inset-bottom,0px))] safe-area-top outline-none">
           <div className="flex items-center gap-3 p-3 border-b border-gray-700">
             <button
               onClick={() => setMobileTab('home')}
-              className="p-2 text-gray-300 hover:text-white"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-300 hover:text-white"
+              aria-label="Close activity"
             >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>

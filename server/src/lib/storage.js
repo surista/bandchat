@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command, HeadBucketCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command, HeadBucketCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { randomUUID } from 'crypto';
 import path from 'path';
 
@@ -100,6 +100,38 @@ export async function deleteFile(keyOrUrl) {
   }));
 }
 
+// Every user upload lands under one of these prefixes (see uploads.js). Other
+// things share the bucket -- database backups, most importantly -- so anything
+// that acts on a *user-supplied* URL must stay inside them.
+// ('videos/' is legacy: the Slack file importer used that spelling.)
+const UPLOAD_PREFIXES = ['images/', 'audio/', 'video/', 'videos/', 'documents/', 'thumbnails/'];
+
+/**
+ * True when the URL points at a user-upload object in our R2 bucket.
+ */
+export function isUploadObjectUrl(url) {
+  if (typeof url !== 'string') return false;
+  const key = extractKeyFromUrl(url);
+  return !!key && UPLOAD_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+/**
+ * Real byte size of an R2 object, straight from the bucket.
+ * @returns {Promise<number|null>} null when the object does not exist
+ * @throws on any other failure (R2 unreachable / not configured)
+ */
+export async function headObjectSize(url) {
+  const key = extractKeyFromUrl(url);
+  if (!key) return null;
+  try {
+    const head = await getClient().send(new HeadObjectCommand({ Bucket: R2_BUCKET_NAME, Key: key }));
+    return typeof head.ContentLength === 'number' ? head.ContentLength : null;
+  } catch (err) {
+    if (err?.name === 'NotFound' || err?.$metadata?.httpStatusCode === 404) return null;
+    throw err;
+  }
+}
+
 /**
  * List all objects in the R2 bucket.
  * @returns {Promise<Array<{key: string, size: number, lastModified: Date}>>}
@@ -154,7 +186,7 @@ export async function isConfigured() {
  * @returns {string|null}
  */
 export function extractKeyFromUrl(url) {
-  if (!R2_PUBLIC_URL || !url.startsWith(R2_PUBLIC_URL)) return null;
+  if (!R2_PUBLIC_URL || typeof url !== 'string' || !url.startsWith(`${R2_PUBLIC_URL}/`)) return null;
   return url.slice(R2_PUBLIC_URL.length + 1); // +1 for the /
 }
 
@@ -162,7 +194,7 @@ export function extractKeyFromUrl(url) {
  * Check if a URL is an R2 URL.
  */
 export function isR2Url(url) {
-  return R2_PUBLIC_URL && url.startsWith(R2_PUBLIC_URL);
+  return !!R2_PUBLIC_URL && typeof url === 'string' && url.startsWith(`${R2_PUBLIC_URL}/`);
 }
 
 export default { uploadFile, deleteFile, listAllObjects, isConfigured, extractKeyFromUrl, isR2Url };

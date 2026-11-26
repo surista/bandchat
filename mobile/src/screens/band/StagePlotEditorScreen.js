@@ -31,6 +31,7 @@ import { lightImpact, mediumImpact, successNotification } from '../../utils/hapt
 import api from '../../services/api';
 import ActionSheet from '../../components/ActionSheet';
 import PressableRow from '../../components/PressableRow';
+import { MIN_TOUCH_TARGET } from '../../utils/touchTarget';
 
 // ─── Instrument image assets ───
 const INSTRUMENT_IMAGES = {
@@ -405,7 +406,7 @@ function DraggableItem({ item, stageLayout, onMove, onRemove, onLongPress, onUpd
         ) : (
           <>
             <InstrumentSvg type={item.type} size={44} />
-            <Text style={styles.stageItemLabel} numberOfLines={1}>
+            <Text style={[styles.stageItemLabel, colors?.textSecondary && { color: colors.textSecondary }]} numberOfLines={1}>
               {item.label || LABEL_MAP[item.type]}
             </Text>
           </>
@@ -435,6 +436,8 @@ export default function StagePlotEditorScreen({ navigation, route }) {
   const [collapsedSections, setCollapsedSections] = useState({});
 
   const saveTimerRef = useRef(null);
+  const lastSaveArgsRef = useRef(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const titleTimerRef = useRef(null);
 
   // Load plot data
@@ -568,8 +571,9 @@ export default function StagePlotEditorScreen({ navigation, route }) {
   }, [navigation, title, handlePrintExport, colors.primary, colors.primaryText]);
 
   // Auto-save data
-  const scheduleAutoSave = useCallback((newItems, newBandName, newEventName) => {
+  const scheduleAutoSave = useCallback((newItems, newBandName, newEventName, delay = 1000) => {
     clearTimeout(saveTimerRef.current);
+    lastSaveArgsRef.current = [newItems, newBandName, newEventName];
     saveTimerRef.current = setTimeout(async () => {
       try {
         await api.updateStagePlot(plotId, {
@@ -581,11 +585,18 @@ export default function StagePlotEditorScreen({ navigation, route }) {
             eventName: newEventName,
           },
         });
+        setSaveFailed(false);
       } catch {
-        // silent
+        // The footer used to say "Auto-saved" regardless, so a plot built
+        // offline was silently lost.
+        setSaveFailed(true);
       }
-    }, 1000);
+    }, delay);
   }, [plotId]);
+
+  const retrySave = useCallback(() => {
+    if (lastSaveArgsRef.current) scheduleAutoSave(...lastSaveArgsRef.current, 0);
+  }, [scheduleAutoSave]);
 
   // Save title with debounce
   const saveTitle = useCallback((newTitle) => {
@@ -773,16 +784,29 @@ export default function StagePlotEditorScreen({ navigation, route }) {
       </Text>
 
       {/* Item count */}
-      <Text style={[styles.itemCount, { color: colors.textSecondary, paddingBottom: 8 + insets.bottom }]}>
-        {items.length} item{items.length !== 1 ? 's' : ''} {'\u00B7'} Auto-saved
-      </Text>
+      {saveFailed ? (
+        <TouchableOpacity
+          onPress={retrySave}
+          accessibilityRole="button"
+          accessibilityLabel="Changes not saved. Tap to retry"
+          style={{ minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' }}
+        >
+          <Text style={[styles.itemCount, { color: colors.error || '#ef4444', paddingBottom: 8 + insets.bottom }]}>
+            {items.length} item{items.length !== 1 ? 's' : ''} {'\u00B7'} Not saved {'\u2014'} tap to retry
+          </Text>
+        </TouchableOpacity>
+      ) : (
+        <Text style={[styles.itemCount, { color: colors.textSecondary, paddingBottom: 8 + insets.bottom }]}>
+          {items.length} item{items.length !== 1 ? 's' : ''} {'\u00B7'} Auto-saved
+        </Text>
+      )}
 
       </KeyboardAvoidingView>
 
       {/* Instrument palette modal */}
       <Modal visible={showPalette} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowPalette(false)}>
-        <TouchableOpacity style={styles.paletteOverlay} activeOpacity={1} onPress={() => setShowPalette(false)} accessibilityRole="button" accessibilityLabel="Close instrument palette">
-          <View style={[styles.paletteSheet, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 14 }]} accessibilityViewIsModal>
+        <TouchableOpacity style={styles.paletteOverlay} activeOpacity={1} onPress={() => setShowPalette(false)} accessible={false} accessibilityRole="button" accessibilityLabel="Close instrument palette">
+          <View style={[styles.paletteSheet, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 20) + 14 }]} accessibilityViewIsModal onAccessibilityEscape={() => setShowPalette(false)}>
             <View style={[styles.paletteHandle, { backgroundColor: colors.border }]} />
             <Text style={[styles.paletteTitle, { color: colors.textPrimary }]}>Add Instrument</Text>
             <ScrollView style={styles.paletteScroll} showsVerticalScrollIndicator={false}>

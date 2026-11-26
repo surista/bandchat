@@ -10,6 +10,11 @@ import { formatDuration, formatTotalDuration } from '../../utils/formatDuration'
 import getInitial from '../../utils/getInitial';
 import { parseDateOnly, toDateOnlyString } from '../../utils/formatDate';
 import ErrorMessage from '../common/ErrorMessage';
+import { clickableProps } from '../../utils/a11y';
+
+// In-memory mirror of the per-session "already auto-linked" flag, used when
+// sessionStorage is unavailable.
+const autoLinkedThisSession = new Set();
 
 function GigArchive({ workspaceId, isAdmin, workspace }) {
   const [setlists, setSetlists] = useState([]);
@@ -52,11 +57,20 @@ function GigArchive({ workspaceId, isAdmin, workspace }) {
     try {
       setLoading(true);
       // Auto-link any unlinked gigs to matching setlists (runs silently, once per session)
+      // sessionStorage can throw (Safari private mode, blocked storage). The
+      // storage wrapper is localStorage-only and this flag is deliberately
+      // per-session, so guard it here with an in-memory fallback — an
+      // unguarded throw used to fail the whole archive load.
       const sessionKey = `autoLinked:${workspaceId}`;
-      if (!sessionStorage.getItem(sessionKey)) {
+      let alreadyLinked = autoLinkedThisSession.has(sessionKey);
+      if (!alreadyLinked) {
+        try { alreadyLinked = !!sessionStorage.getItem(sessionKey); } catch { /* storage unavailable */ }
+      }
+      if (!alreadyLinked) {
         try {
           await api.autoLinkSetlists(workspaceId);
-          sessionStorage.setItem(sessionKey, '1');
+          autoLinkedThisSession.add(sessionKey);
+          try { sessionStorage.setItem(sessionKey, '1'); } catch { /* storage unavailable */ }
         } catch (e) {
           // Ignore errors - this is just a data fix
         }
@@ -714,7 +728,8 @@ function GigArchive({ workspaceId, isAdmin, workspace }) {
               return (
                 <div
                   key={entry.id}
-                  onClick={() => setSelectedEntry(entry)}
+                  {...clickableProps(() => setSelectedEntry(entry))}
+                  aria-label={`Open ${title}`}
                   className="group bg-[var(--color-bg-primary)] rounded-lg border border-[var(--color-border)] p-4 hover:border-[var(--color-text-muted)] hover:bg-[var(--color-bg-secondary)] transition-colors cursor-pointer"
                 >
                   {/* Header with title and date */}
@@ -734,8 +749,9 @@ function GigArchive({ workspaceId, isAdmin, workspace }) {
                       {isAdmin && hasFormalGig && gig && (
                         <button
                           onClick={(e) => { e.stopPropagation(); setSelectedGig(gig); setShowDeleteGigConfirm(true); }}
-                          className="text-[var(--color-text-muted)] hover:text-red-400 text-sm px-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                          className="reveal-on-hover text-[var(--color-text-muted)] hover:text-red-400 text-sm px-1 min-w-[44px] min-h-[44px] -my-2 flex items-center justify-center"
                           title="Delete gig"
+                          aria-label={`Delete gig ${title}`}
                         >
                           🗑️
                         </button>
@@ -1176,7 +1192,8 @@ function GigArchive({ workspaceId, isAdmin, workspace }) {
                                 e.preventDefault();
                                 setDeleteMediaId({ gigId: selectedEntry.gig.id, mediaId: item.id });
                               }}
-                              className="absolute top-2 right-2 w-7 h-7 bg-red-600 hover:bg-red-700 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity text-sm flex items-center justify-center shadow-lg"
+                              className="reveal-on-hover absolute top-2 right-2 w-7 h-7 bg-red-600 hover:bg-red-700 text-white rounded-full text-sm flex items-center justify-center shadow-lg before:absolute before:-inset-2 before:content-['']"
+                              aria-label={`Delete ${item.caption || item.type || 'media'}`}
                             >
                               ×
                             </button>

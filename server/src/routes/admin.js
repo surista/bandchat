@@ -5,6 +5,7 @@ import { authenticate, isSystemAdmin } from '../middleware/auth.js';
 import prisma from '../lib/prisma.js';
 import { logAudit } from '../lib/audit.js';
 import { listAllObjects, deleteFile, isConfigured as isR2Configured } from '../lib/storage.js';
+import { deleteUploadedFiles } from '../lib/uploadRefs.js';
 import { createBackup, listBackups, getBackupStream, cleanupOldBackups, previewBackup, restoreFromBackup, createWorkspaceBackup, listWorkspaceBackups, previewWorkspaceBackup, restoreWorkspaceBackup, cleanupWorkspaceBackups } from '../services/backup.js';
 
 const router = express.Router();
@@ -1014,20 +1015,18 @@ router.delete('/workspaces/:workspaceId/purge', async (req, res) => {
       const r2Available = await isR2Configured();
       if (r2Available) {
         const [attachments, songAttachments, recordings, gigMedia] = await Promise.all([
-          prisma.attachment.findMany({ where: { message: { channel: { workspaceId: workspace.id } } }, select: { url: true } }),
+          prisma.attachment.findMany({ where: { message: { channel: { workspaceId: workspace.id } } }, select: { url: true, thumbnailUrl: true } }),
           prisma.songAttachment.findMany({ where: { song: { workspaceId: workspace.id } }, select: { url: true } }),
           prisma.recording.findMany({ where: { workspaceId: workspace.id }, select: { url: true } }),
           prisma.gigMedia.findMany({ where: { gig: { workspaceId: workspace.id } }, select: { url: true } }),
         ]);
 
-        const r2PublicUrl = process.env.R2_PUBLIC_URL || '';
-        const allUrls = [...attachments, ...songAttachments, ...recordings, ...gigMedia].map(r => r.url);
-        for (const url of allUrls) {
-          if (url.startsWith(r2PublicUrl)) {
-            const key = url.replace(`${r2PublicUrl}/`, '');
-            try { await deleteFile(key); } catch { /* best effort */ }
-          }
-        }
+        // Thumbnails are separate R2 objects. Skips any file another
+        // workspace's rows still point at (see lib/uploadRefs.js).
+        const allUrls = [...attachments, ...songAttachments, ...recordings, ...gigMedia]
+          .flatMap(r => [r.url, r.thumbnailUrl])
+          .filter(Boolean);
+        await deleteUploadedFiles(allUrls);
       }
     } catch (err) {
       console.error('R2 cleanup warning during workspace purge:', err);

@@ -1,7 +1,7 @@
 # User Preferences Sync — Implementation Plan
 
 **Date:** 2026-06-21
-**Status:** Plan only — not yet implemented
+**Status:** Shipped in v1.07.29 (2026-07-18): `User.preferences` JSON column, `GET`/`PUT /api/me/preferences` (`server/src/routes/preferences.js`), `preferences:updated` socket event, and client/mobile `services/userPreferences.js`. Later preferences use the same mechanism, e.g. `messages.showRepliesInline` (v1.07.63). The plan below is kept as written.
 **Trigger:** Simon's directive: "make these settings part of the user profile. They should NEVER be tied to the app or the install. Sync all settings across devices and operating systems."
 
 ## 1. Inventory: what's currently per-device

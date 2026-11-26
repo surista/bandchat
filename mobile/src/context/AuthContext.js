@@ -4,17 +4,55 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import Constants from 'expo-constants';
 import Purchases from 'react-native-purchases';
 import api from '../services/api';
-import { getUiString, setUiString } from '../services/storage';
+import storage, {
+  getUiString, setUiString, removeUiState,
+  clearOfflineQueue, isFreshInstall, markInstallSeen,
+} from '../services/storage';
 import userPreferences from '../services/userPreferences';
 import { notificationService } from '../services/notifications';
 import { clearLinkPreviewCache } from '../components/LinkPreview';
-import { updateWidgetGigData } from '../services/widgetService';
+import { updateWidgetGigData, clearWidgetData } from '../services/widgetService';
+import { deleteDatabase } from '../services/database';
 
 const AuthContext = createContext(null);
 
 const BIOMETRIC_ENABLED_KEY = 'biometricEnabled';
 const BIOMETRIC_PROMPT_SHOWN_KEY = 'biometricPromptShown';
 const BACKGROUND_LOCK_DELAY_MS = 5 * 60 * 1000; // 5 minutes
+// Id of the last account signed in on this device. Lets the purge below find
+// that account's database when the session dies before `user` is ever set in
+// this launch (the usual way a session expires: cold start, refresh rejected).
+const LAST_USER_ID_KEY = 'lastUserId';
+
+/**
+ * Remove everything the signed-out account left on this device. Called from
+ * logout (which account deletion goes through) and from session expiry.
+ *
+ *  - the per-user SQLite database (cached messages/channels/songs/gigs/members
+ *    and the pending sync queue) — closed, then deleted
+ *  - the offline text-message queue (also scoped per user in storage.js, so a
+ *    leftover could never be sent under another account anyway)
+ *  - the "last workspace" shortcut keys used by the app-icon quick actions
+ *  - the iOS widget's next-gig payload
+ *  - delivered notifications and the badge
+ *  - the in-memory link-preview cache
+ *
+ * Deliberate trade-off: messages typed offline and not yet sent are discarded
+ * along with the rest. Every step is best-effort and never throws.
+ */
+async function purgeLocalUserData(userId) {
+  clearWidgetData();
+  clearLinkPreviewCache();
+  const id = userId || await getUiString(LAST_USER_ID_KEY);
+  await Promise.allSettled([
+    deleteDatabase(id),
+    clearOfflineQueue(id),
+    removeUiState('lastWorkspaceId'),
+    removeUiState('lastWorkspaceName'),
+    removeUiState(LAST_USER_ID_KEY),
+    notificationService.dismissAllDelivered(),
+  ]);
+}
 
 const configureRevenueCat = async (userId) => {
   try {
@@ -49,6 +87,16 @@ export function AuthProvider({ children }) {
   const initAttempted = useRef(false);
   const backgroundTimestamp = useRef(null);
   const appState = useRef(AppState.currentState);
+  // Current user id for the once-registered callbacks below (logout,
+  // onSessionExpired), which can't see `user` through their closures.
+  const userIdRef = useRef(null);
+  userIdRef.current = user?.id || null;
+
+  // Remember who is signed in so purgeLocalUserData() can find their local
+  // database even when a later launch never gets as far as loading the user.
+  useEffect(() => {
+    if (user?.id) setUiString(LAST_USER_ID_KEY, user.id);
+  }, [user?.id]);
 
   useEffect(() => {
     // Prevent double initialization
@@ -58,6 +106,28 @@ export function AuthProvider({ children }) {
     const initAuth = async () => {
       setError(null);
       try {
+        // iOS Keychain items survive an uninstall; AsyncStorage (where the
+        // biometric-lock preference lives) doesn't. Without this, reinstalling
+        // opened the app already signed in with the lock silently gone. On the
+        // first launch of a new install, drop any tokens left in the Keychain
+        // before loading them. isFreshInstall() must stay the first storage
+        // call here: it tells a new install from an existing one upgrading to
+        // this version by keys ThemeContext writes later in every launch, and
+        // returns false on any doubt, so an upgrade is never signed out.
+        const freshInstall = await isFreshInstall();
+        if (freshInstall && Platform.OS === 'ios') {
+          await storage.removeItem('accessToken');
+          await storage.removeItem('refreshToken');
+        }
+        if (freshInstall) {
+          // Stamp the "What's New" marker so a brand-new user isn't shown the
+          // entire release history on top of onboarding. WhatsNewModal's own
+          // heuristic (is `bandchat-theme` set?) can't tell: ThemeContext has
+          // always written that key by the time the modal's effect runs.
+          await setUiString('bandchat-last-seen-version', Constants.expoConfig?.version || '0.0.0');
+        }
+        markInstallSeen();
+
         await api.loadTokens();
 
         // Load biometric preference
@@ -103,10 +173,13 @@ export function AuthProvider({ children }) {
     };
 
     api.onSessionExpired = () => {
+      const expiredUserId = userIdRef.current;
       setUser(null);
       setError(null);
       setIsLocked(false);
+      setIsOffline(false);
       api.clearTokens();
+      purgeLocalUserData(expiredUserId).catch(() => {});
     };
 
     initAuth();
@@ -126,6 +199,7 @@ export function AuthProvider({ children }) {
       // Same rule as initAuth: only AUTH errors clear tokens.
       if (fetchError.type === 'AUTH') {
         await api.clearTokens();
+        setIsOffline(false);
         setError(fetchError.message);
       } else {
         setIsOffline(true);
@@ -215,18 +289,31 @@ export function AuthProvider({ children }) {
   // it can be referenced in the dependency array below.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', async (nextAppState) => {
+      // Record the transition synchronously. This used to be assigned at the
+      // very end, after awaits (biometric check, token refresh) that can take
+      // seconds on a bad network — backgrounding during one let the stale
+      // 'active' overwrite 'background', and the next resume skipped the lock.
+      const prevAppState = appState.current;
+      appState.current = nextAppState;
       if (nextAppState === 'background') {
         if (!backgroundTimestamp.current) {
           backgroundTimestamp.current = Date.now();
         }
-      } else if (nextAppState === 'active' && appState.current === 'background') {
+      } else if (nextAppState === 'active' && prevAppState === 'background') {
         // Biometric lock check
-        if (backgroundTimestamp.current && biometricEnabled) {
+        if (user && backgroundTimestamp.current && biometricEnabled) {
           const elapsed = Date.now() - backgroundTimestamp.current;
           if (elapsed > BACKGROUND_LOCK_DELAY_MS) {
+            // Lock first, verify after. The availability check is async, and
+            // whatever brought the app back (a share intent, a notification
+            // tap, a deep link) is handled in that same moment — locking only
+            // after the await left a window where App.js saw the app as
+            // unlocked and navigated. If biometrics turn out to be unavailable
+            // (unenrolled since), release the lock again.
+            setIsLocked(true);
             const available = await checkBiometricAvailable();
-            if (available) {
-              setIsLocked(true);
+            if (!available) {
+              setIsLocked(false);
             }
           }
         }
@@ -256,18 +343,20 @@ export function AuthProvider({ children }) {
           }
         }
       }
-      appState.current = nextAppState;
     });
 
     return () => subscription.remove();
   }, [biometricEnabled, user, promptBiometricSetup]);
 
-  // (Removed in v1.06.81: a register-on-user-id-change useEffect added in
-  // v1.06.75 caused severe device-level UI lag — auth, workspace switch, and
-  // channel taps all stalled on spinners. Reverted to v1.06.74's mount-only
-  // registration in App.js. The "sporadic notifications" race condition that
-  // motivated the change still exists; needs a different fix that's verified
-  // on a real device before shipping.)
+  // Push registration does NOT live here. A register-on-user-id-change
+  // useEffect added to this provider in v1.06.75 (together with a
+  // register-on-every-foreground call in App.js) caused severe device-level UI
+  // lag — auth, workspace switch, and channel taps all stalled on spinners —
+  // and was removed in v1.06.81. Registration now happens once per sign-in
+  // from App.js (see the effect there): deferred until interactions settle,
+  // never awaited by any auth call, and de-duplicated inside
+  // notificationService.register(). Don't add a second trigger here, and
+  // don't await register() from login/signup.
 
   const login = useCallback(async (email, password) => {
     const data = await api.login(email, password);
@@ -293,6 +382,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(async () => {
+    const signedOutUserId = userIdRef.current;
     try {
       await notificationService.unregister();
       await api.logout();
@@ -302,7 +392,9 @@ export function AuthProvider({ children }) {
     } finally {
       setUser(null);
       setIsLocked(false);
-      clearLinkPreviewCache();
+      // Also clears the link-preview cache. Awaited so callers (account
+      // deletion) can rely on local data being gone when logout() resolves.
+      await purgeLocalUserData(signedOutUserId);
     }
   }, []);
 

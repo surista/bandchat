@@ -130,6 +130,8 @@ export default function WebsiteTab({ workspace }) {
   // show the upgrade button.
   const [templateVersion, setTemplateVersion] = useState({ band: null, latest: null });
   const [upgrading, setUpgrading] = useState(false);
+  // Pending confirmation for a site-wide action: 'upgrade' | 'revert' | null
+  const [confirmAction, setConfirmAction] = useState(null);
 
   useEffect(() => {
     loadWebsite();
@@ -145,12 +147,11 @@ export default function WebsiteTab({ workspace }) {
       .catch(() => setTemplateVersion({ band: null, latest: null }));
   }, [workspace?.id, websiteData?.websiteEnabled]);
 
-  async function handleUpgradeTemplate() {
-    if (!window.confirm(
-      `Upgrade your site's template source from v${templateVersion.band || '?'} to v${templateVersion.latest || '?'}? ` +
-      'This copies the latest template files into your site\'s repo and triggers a rebuild. ' +
-      'Your config, uploaded images, and synced data are preserved.'
-    )) return;
+  function handleUpgradeTemplate() {
+    setConfirmAction('upgrade');
+  }
+
+  async function doUpgradeTemplate() {
     setUpgrading(true);
     try {
       const result = await api.upgradeWebsiteTemplate(workspace.id);
@@ -348,12 +349,36 @@ export default function WebsiteTab({ workspace }) {
   // Panic-button revert: flip the kill switch, save, trigger a sync so the
   // deployed site rebuilds without the advanced customization layer. Data is
   // preserved on the band's side — flipping back ON restores everything.
-  async function handleRevertCustomizations() {
-    if (!window.confirm(
-      'Revert to plain BandChat sync? Your customization data (YouTube videos, custom links) will be preserved and can be turned back on later. The deployed site will rebuild without these sections.'
-    )) {
-      return;
-    }
+  function handleRevertCustomizations() {
+    setConfirmAction('revert');
+  }
+
+  // Confirmation for the two site-wide actions above (replaces window.confirm).
+  function renderActionConfirm() {
+    const isUpgrade = confirmAction === 'upgrade';
+    return (
+      <ConfirmDialog
+        isOpen={confirmAction !== null}
+        title={isUpgrade ? 'Upgrade Template' : 'Revert Customizations'}
+        message={isUpgrade
+          ? `Upgrade your site's template source from v${templateVersion.band || '?'} to v${templateVersion.latest || '?'}? ` +
+            'This copies the latest template files into your site\'s repo and triggers a rebuild. ' +
+            'Your config, uploaded images, and synced data are preserved.'
+          : 'Revert to plain BandChat sync? Your customization data (YouTube videos, custom links) will be preserved and can be turned back on later. The deployed site will rebuild without these sections.'}
+        confirmText={isUpgrade ? 'Upgrade' : 'Revert'}
+        confirmVariant={isUpgrade ? 'primary' : 'danger'}
+        onConfirm={() => {
+          const action = confirmAction;
+          setConfirmAction(null);
+          if (action === 'upgrade') doUpgradeTemplate();
+          else if (action === 'revert') doRevertCustomizations();
+        }}
+        onCancel={() => setConfirmAction(null)}
+      />
+    );
+  }
+
+  async function doRevertCustomizations() {
     setReverting(true);
     try {
       // Compute config with useCustomizations forced false — don't wait for
@@ -542,13 +567,15 @@ export default function WebsiteTab({ workspace }) {
 
         <ConfirmDialog
           isOpen={deleteOpen}
-          onClose={() => setDeleteOpen(false)}
+          onCancel={() => setDeleteOpen(false)}
           onConfirm={handleDelete}
           title="Delete Website"
           message="This will permanently remove the website, Vercel project, and GitHub repository. This action cannot be undone."
-          confirmText={deleteLoading ? 'Deleting...' : 'Delete Website'}
-          variant="danger"
+          confirmText="Delete Website"
+          confirmVariant="danger"
+          loading={deleteLoading}
         />
+        {renderActionConfirm()}
       </div>
     );
   }
@@ -670,13 +697,15 @@ export default function WebsiteTab({ workspace }) {
 
       <ConfirmDialog
         isOpen={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
+        onCancel={() => setDeleteOpen(false)}
         onConfirm={handleDelete}
         title="Delete Website"
         message="This will permanently remove the website, Vercel project, and GitHub repository. This action cannot be undone."
-        confirmText={deleteLoading ? 'Deleting...' : 'Delete Website'}
-        variant="danger"
+        confirmText="Delete Website"
+        confirmVariant="danger"
+        loading={deleteLoading}
       />
+      {renderActionConfirm()}
     </div>
   );
 

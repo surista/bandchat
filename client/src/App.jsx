@@ -15,7 +15,7 @@ function lazyRetry(importFn) {
       new Promise((resolve) => setTimeout(resolve, 500))
         .then(() => importFn())
         .catch(() => ({ default: () => (
-          <div className="min-h-screen bg-slack-purple flex items-center justify-center">
+          <div data-dark-surface className="min-h-screen bg-slack-purple flex items-center justify-center">
             <div className="text-center text-white">
               <p className="mb-4">Failed to load page.</p>
               <button onClick={() => window.location.reload()} className="px-4 py-2 bg-white/20 rounded hover:bg-white/30">
@@ -46,13 +46,24 @@ const LandingPage = lazyRetry(() => import('./components/landing/LandingPage'));
 const ShowPage = lazyRetry(() => import('./components/public/ShowPage'));
 const BookingForm = lazyRetry(() => import('./components/public/BookingForm'));
 
+/**
+ * <main> landmark + skip-link target for pages that don't render their own.
+ * WorkspaceView, WorkspaceList, ShowPage and BookingForm own a main landmark
+ * (id="main-content") themselves — wrapping every route in one here produced
+ * nested <main> elements and a duplicate id, so the skip link landed on the
+ * outer wrapper (before the sidebar) instead of the content.
+ */
+function Page({ children }) {
+  return <main id="main-content" tabIndex={-1}>{children}</main>;
+}
+
 function PrivateRoute({ children }) {
   const { isAuthenticated, loading } = useAuth();
   const location = useLocation();
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slack-purple flex items-center justify-center">
+      <div data-dark-surface className="min-h-screen bg-slack-purple flex items-center justify-center">
         <div className="text-white text-xl">Loading...</div>
       </div>
     );
@@ -72,7 +83,7 @@ function PublicRoute({ children }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slack-purple flex items-center justify-center">
+      <div data-dark-surface className="min-h-screen bg-slack-purple flex items-center justify-center">
         <div className="text-white text-xl">Loading...</div>
       </div>
     );
@@ -87,13 +98,13 @@ function HomeRoute() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slack-purple flex items-center justify-center">
+      <div data-dark-surface className="min-h-screen bg-slack-purple flex items-center justify-center">
         <div className="text-white text-xl">Loading...</div>
       </div>
     );
   }
 
-  return isAuthenticated ? <WorkspaceList /> : <LandingPage />;
+  return isAuthenticated ? <WorkspaceList /> : <Page><LandingPage /></Page>;
 }
 
 /**
@@ -162,17 +173,16 @@ function App() {
         Skip to main content
       </a>
       <Suspense fallback={
-        <div className="min-h-screen bg-slack-purple flex items-center justify-center">
+        <div data-dark-surface className="min-h-screen bg-slack-purple flex items-center justify-center">
           <div className="text-white text-xl">Loading...</div>
         </div>
       }>
-      <main id="main-content" tabIndex={-1}>
       <Routes>
       <Route
         path="/login"
         element={
           <PublicRoute>
-            <Login />
+            <Page><Login /></Page>
           </PublicRoute>
         }
       />
@@ -180,7 +190,7 @@ function App() {
         path="/signup"
         element={
           <PublicRoute>
-            <Signup />
+            <Page><Signup /></Page>
           </PublicRoute>
         }
       />
@@ -188,7 +198,7 @@ function App() {
         path="/forgot-password"
         element={
           <PublicRoute>
-            <ForgotPassword />
+            <Page><ForgotPassword /></Page>
           </PublicRoute>
         }
       />
@@ -196,24 +206,24 @@ function App() {
         path="/reset-password"
         element={
           <PublicRoute>
-            <ResetPassword />
+            <Page><ResetPassword /></Page>
           </PublicRoute>
         }
       />
       <Route
         path="/verify-email-change"
-        element={<VerifyEmailChange />}
+        element={<Page><VerifyEmailChange /></Page>}
       />
-      <Route path="/privacy" element={<PrivacyPolicy />} />
-      <Route path="/terms" element={<TermsOfService />} />
-      <Route path="/support" element={<Support />} />
+      <Route path="/privacy" element={<Page><PrivacyPolicy /></Page>} />
+      <Route path="/terms" element={<Page><TermsOfService /></Page>} />
+      <Route path="/support" element={<Page><Support /></Page>} />
       <Route path="/show/:gigId" element={<ShowPage />} />
       <Route path="/book/:slug" element={<BookingForm />} />
       <Route
         path="/join/:inviteCode"
         element={
           <PrivateRoute>
-            <JoinWorkspace />
+            <Page><JoinWorkspace /></Page>
           </PrivateRoute>
         }
       />
@@ -230,7 +240,6 @@ function App() {
         element={<HomeRoute />}
       />
     </Routes>
-    </main>
     </Suspense>
     </>
   );

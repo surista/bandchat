@@ -7,7 +7,8 @@ import { MIN_TOUCH_TARGET } from '../utils/touchTarget';
 
 // iOS renders via native UIAlertController (ActionSheetIOS); Android uses the
 // custom themed bottom sheet below so it can match app theme and Material polish.
-function ActionSheet({ visible, title, actions, onClose }) {
+// `message` is optional explanatory text shown under the title on both.
+function ActionSheet({ visible, title, message, actions, onClose }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const lastVisibleRef = useRef(false);
@@ -28,6 +29,7 @@ function ActionSheet({ visible, title, actions, onClose }) {
     ActionSheetIOS.showActionSheetWithOptions(
       {
         title: title || undefined,
+        message: message || undefined,
         options,
         cancelButtonIndex: options.length - 1,
         destructiveButtonIndex: destructiveIndices.length === 1 ? destructiveIndices[0] : undefined,
@@ -41,7 +43,7 @@ function ActionSheet({ visible, title, actions, onClose }) {
         }
       },
     );
-  }, [visible, actions, title, onClose]);
+  }, [visible, actions, title, message, onClose]);
 
   if (Platform.OS === 'ios') return null;
   if (!visible) return null;
@@ -52,7 +54,8 @@ function ActionSheet({ visible, title, actions, onClose }) {
         <Pressable style={[styles.sheet, { backgroundColor: colors.modalBg, paddingBottom: Math.max(insets.bottom, 16) }]} onPress={() => {}} accessibilityViewIsModal>
 
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
-          {title ? <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={1}>{title}</Text> : null}
+          {title ? <Text style={[styles.title, { color: colors.textPrimary }, message ? styles.titleWithMessage : null]} numberOfLines={1}>{title}</Text> : null}
+          {message ? <Text style={[styles.message, { color: colors.textSecondary }]}>{message}</Text> : null}
           {actions.map((action, i) => (
             <PressableRow key={i} style={styles.actionItem} onPress={() => { onClose?.(); action.onPress?.(); }} accessibilityRole="button" accessibilityLabel={action.label}>
               <Text style={[styles.actionText, { color: action.destructive ? colors.error : colors.textPrimary }]}>{action.label}</Text>
@@ -69,6 +72,8 @@ const styles = StyleSheet.create({
   sheet: { borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 8, maxWidth: 500, alignSelf: 'center', width: '100%' },
   handle: { width: 36, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 12 },
   title: { fontSize: 15, fontWeight: '600', paddingHorizontal: 20, paddingBottom: 12, textAlign: 'center' },
+  titleWithMessage: { paddingBottom: 4 },
+  message: { fontSize: 13, lineHeight: 18, paddingHorizontal: 20, paddingBottom: 12, textAlign: 'center' },
   actionItem: { minHeight: MIN_TOUCH_TARGET, paddingVertical: 16, paddingHorizontal: 20, justifyContent: 'center' },
   actionText: { fontSize: 16, textAlign: 'center' },
 });

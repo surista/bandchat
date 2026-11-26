@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
+  RefreshControl,
   StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -13,23 +14,33 @@ import { useTheme } from '../../context/ThemeContext';
 import getInitial from '../../utils/getInitial';
 import api from '../../services/api';
 import { useLayout } from '../../hooks/useLayout';
+import ErrorState from '../../components/ErrorState';
 
 export default function BlockedUsersScreen() {
   const { colors } = useTheme();
   const { isTablet, contentMaxWidth } = useLayout();
   const [blockedUsers, setBlockedUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   const loadBlocked = useCallback(async () => {
     try {
       const data = await api.getBlockedUsers();
       setBlockedUsers(data);
+      setLoadError(false);
     } catch (err) {
-      // silently fail
+      setLoadError(true);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    loadBlocked();
+  }, [loadBlocked]);
 
   useEffect(() => {
     loadBlocked();
@@ -86,7 +97,15 @@ export default function BlockedUsersScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer]} edges={['bottom']}>
-      {blockedUsers.length === 0 ? (
+      {loadError && blockedUsers.length === 0 ? (
+        // A failed load is not "You haven't blocked anyone".
+        <ErrorState
+          iconName="cloud-offline-outline"
+          title="Couldn't load blocked users"
+          message="Check your connection and try again."
+          onRetry={() => { setLoading(true); loadBlocked(); }}
+        />
+      ) : blockedUsers.length === 0 ? (
         <View style={styles.centered}>
           <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
             You haven't blocked anyone
@@ -99,6 +118,14 @@ export default function BlockedUsersScreen() {
           renderItem={renderItem}
           contentContainerStyle={styles.list}
           ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          }
         />
       )}
     </SafeAreaView>

@@ -26,7 +26,7 @@ import ActionSheet from '../../components/ActionSheet';
 import { SkeletonList } from '../../components/SkeletonLoader';
 import useDebounce from '../../hooks/useDebounce';
 import { useLayout } from '../../hooks/useLayout';
-import { broadcastAudioPlay, subscribeAudioPause } from '../../utils/audioPlaybackCoordinator';
+import { broadcastAudioPlay, subscribeAudioPause, prepareAudioPlayback } from '../../utils/audioPlaybackCoordinator';
 
 const TYPE_FILTERS = [
   { key: 'all', label: 'All Types' },
@@ -53,11 +53,15 @@ function InlineAudioPlayer({ url, colors }) {
   // Stable identity for the app-wide "only one audio player at a time"
   // broadcast (see MessageBubble.js's AudioAttachment).
   const playerIdRef = useRef({});
+  const aliveRef = useRef(true);
+  const supersededRef = useRef(false);
+  useEffect(() => () => { aliveRef.current = false; }, []);
   useEffect(() => { soundRef.current = sound; }, [sound]);
 
   useEffect(() => {
     const listener = (startedBy) => {
       if (startedBy === playerIdRef.current) return;
+      supersededRef.current = true;
       if (soundRef.current) {
         soundRef.current.pauseAsync().catch(() => {});
       }
@@ -79,8 +83,10 @@ function InlineAudioPlayer({ url, colors }) {
       return;
     }
     broadcastAudioPlay(playerIdRef.current);
+    supersededRef.current = false;
     setLoading(true);
     try {
+      await prepareAudioPlayback();
       const { sound: newSound } = await Audio.Sound.createAsync(
         { uri: url },
         { shouldPlay: true },
@@ -91,6 +97,12 @@ function InlineAudioPlayer({ url, colors }) {
           }
         }
       );
+      // Left the screen, or another player started, while this was still
+      // loading: it would otherwise autoplay with nothing able to stop it.
+      if (!aliveRef.current || supersededRef.current) {
+        newSound.unloadAsync().catch(() => {});
+        return;
+      }
       setSound(newSound);
       setPlaying(true);
     } catch (err) {
@@ -317,6 +329,7 @@ export default function RecordingListScreen({ navigation, route }) {
       {/* Type Filter */}
       <ScrollView
         horizontal
+        style={styles.noGrow}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.filterRow}
       >
@@ -346,6 +359,7 @@ export default function RecordingListScreen({ navigation, route }) {
       {songs.length > 0 && (
         <ScrollView
           horizontal
+          style={styles.noGrow}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterRow}
         >
@@ -435,6 +449,9 @@ export default function RecordingListScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
+  // Horizontal ScrollViews default to flexGrow: 1 and would share the
+  // screen's free height with the list below them.
+  noGrow: { flexGrow: 0 },
   container: { flex: 1 },
   tabletContainer: { maxWidth: 700, width: '100%', alignSelf: 'center' },
   centered: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 },

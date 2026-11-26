@@ -334,11 +334,8 @@ class ApiService {
           const retryResponse = await fetchWithTimeout(url, { ...options, headers }, timeout);
           return this.handleResponse(retryResponse);
         }
-        // Only trigger session expiry if tokens were actually cleared
-        // (i.e., server definitively rejected the refresh token, not a network blip)
-        if (!this.refreshToken && this.onSessionExpired) {
-          this.onSessionExpired();
-        }
+        // If the tokens were cleared (definitive rejection, not a network
+        // blip), refreshAccessToken() has already fired onSessionExpired.
         const error = new Error(this.refreshToken
           ? 'Unable to refresh session. Please try again.'
           : 'Session expired. Please log in again.');
@@ -456,6 +453,15 @@ class ApiService {
           // Server is telling us the refresh token is invalid/revoked
           if (response.status === 401 || response.status === 403) {
             await this.clearTokens();
+            // Tell the app the session is over from HERE, where it is decided.
+            // This used to be signalled only by request()'s 401 branch, which
+            // the usual expiry path never reaches: ensureFreshToken() (or the
+            // socket / app-resume refresh) gets the rejection first and clears
+            // the tokens, so the request then goes out anonymous and its 401
+            // skips a branch gated on a refresh token still existing. Result:
+            // every screen erroring with "Please log in" while still showing
+            // the signed-in app.
+            this.onSessionExpired?.();
             return false;
           }
 

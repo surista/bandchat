@@ -17,6 +17,9 @@ import MemberProfile from '../common/MemberProfile';
 import ConfirmDialog from '../common/ConfirmDialog';
 import { useToast } from '../../context/ToastContext';
 import getInitial from '../../utils/getInitial';
+import ContextMenu from '../common/ContextMenu';
+import useLongPress from '../../hooks/useLongPress';
+import { onActivateKey } from '../../utils/a11y';
 
 function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, members, onStartDM }) {
   const { user } = useAuth();
@@ -24,6 +27,12 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
   const toast = useToast();
   const [replies, setReplies] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  // Actions menu for the parent message / a reply (long-press on touch, the
+  // "…" button for keyboard and screen readers). { messageId, x, y }
+  const [actionMenu, setActionMenu] = useState(null);
+  // Screen-reader announcement for replies arriving from other people.
+  const [liveAnnouncement, setLiveAnnouncement] = useState(null); // { id, text }
   const [content, setContent] = useState('');
   const [sending, setSending] = useState(false);
   const [parentReactions, setParentReactions] = useState(message.reactions || []);
@@ -120,6 +129,7 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
 
   const loadReplies = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await api.getReplies(message.id);
       setReplies(data.replies || []);
@@ -128,6 +138,8 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
       if (!highlightMessageId) scrollToBottom();
     } catch (err) {
       console.error('Failed to load replies:', err);
+      // Surface it — an empty list here would read as "No replies yet".
+      setLoadError(err.message || 'Failed to load replies');
     } finally {
       setLoading(false);
     }
@@ -162,6 +174,10 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
       scrollToBottom();
       // Mark thread as read when new replies arrive from others
       if (newReply.author.id !== user.id) {
+        setLiveAnnouncement({
+          id: newReply.id,
+          text: `${newReply.author.displayName || 'Someone'} replied: ${newReply.content || 'sent an attachment'}`,
+        });
         api.markThreadRead(message.id).catch(err => console.warn('markThreadRead failed:', err.message));
       }
     }
@@ -233,6 +249,7 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
       await api.addReaction(messageId, emoji);
     } catch (err) {
       console.error('Failed to add reaction:', err);
+      toast.error(err.message || 'Failed to add reaction');
     }
     setReactionPickerMessageId(null);
   };
@@ -242,8 +259,48 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
       await api.removeReaction(messageId, emoji);
     } catch (err) {
       console.error('Failed to remove reaction:', err);
+      toast.error(err.message || 'Failed to remove reaction');
     }
   };
+
+  // Long-press (touch) opens the actions menu for the message under the
+  // finger — same event-delegation pattern as MessageList.
+  const messageLongPress = useLongPress({
+    onLongPress: ({ x, y }) => {
+      const el = document.elementFromPoint(x, y);
+      const messageId = el?.closest?.('[data-message-id]')?.getAttribute('data-message-id');
+      if (messageId) setActionMenu({ messageId, x, y });
+    },
+  });
+  const longPressHandlers = {
+    onTouchStart: messageLongPress.onTouchStart,
+    onTouchMove: messageLongPress.onTouchMove,
+    onTouchEnd: messageLongPress.onTouchEnd,
+    onTouchCancel: messageLongPress.onTouchCancel,
+  };
+
+  const openActionMenuFromButton = (e, messageId) => {
+    e.stopPropagation();
+    // Keyboard/assistive activation reports (0,0) — anchor to the button.
+    const rect = e.currentTarget.getBoundingClientRect();
+    const fromPointer = e.clientX !== 0 || e.clientY !== 0;
+    setActionMenu({
+      messageId,
+      x: fromPointer ? e.clientX : rect.left,
+      y: fromPointer ? e.clientY : rect.bottom,
+    });
+  };
+
+  const handleCopyText = (text) => {
+    if (!text) return;
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(text))
+      .then(() => toast.success('Text copied'))
+      .catch(() => toast.error('Failed to copy text'));
+  };
+
+  // Visually hidden until focused; see the matching button in MessageList.
+  const actionsButtonClass = "sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-2 focus:z-20 focus:min-w-[44px] focus:min-h-[44px] focus:flex focus:items-center focus:justify-center focus:rounded focus:bg-[var(--color-bg-tertiary)] focus:text-[var(--color-text-primary)]";
 
   const handleStartEditReply = (reply) => {
     setEditingReplyId(reply.id);
@@ -424,7 +481,7 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
         <h2 className="text-[var(--color-text-primary)] font-semibold">Thread</h2>
         <button
           onClick={onClose}
-          className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors text-xl"
+          className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors text-xl min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded"
           aria-label="Close thread"
           title="Close thread"
         >
@@ -433,7 +490,14 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
       </div>
 
       {/* Original Message */}
-      <div data-message-id={message.id} className={`p-4 border-b border-[var(--color-border)] group relative ${highlightedId === message.id ? 'msg-highlight' : ''}`}>
+      <div data-message-id={message.id} {...longPressHandlers} className={`p-4 border-b border-[var(--color-border)] group relative ${highlightedId === message.id ? 'msg-highlight' : ''}`}>
+        <button
+          type="button"
+          className={actionsButtonClass}
+          onClick={(e) => openActionMenuFromButton(e, message.id)}
+          aria-label="Message actions"
+          aria-haspopup="menu"
+        >...</button>
         <div className="flex gap-3">
           <div
             className={`w-9 h-9 rounded bg-slack-green flex-shrink-0 flex items-center justify-center text-white font-medium ${message.author?.id ? 'cursor-pointer hover:opacity-80' : ''}`}
@@ -490,8 +554,10 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
         <div className="mt-2 text-xs text-[var(--color-text-muted)]">
           {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
         </div>
-        {/* Reaction button for parent message */}
-        <div className="absolute right-4 top-4 z-10 opacity-0 group-hover:opacity-100 transition-opacity">
+        {/* Reaction button for parent message. Hover/focus toolbar from `sm`
+            up; on touch widths the long-press menu (or the "…" button) is
+            the way in, mirroring MessageList. */}
+        <div className={`absolute right-4 top-4 z-10 hidden sm:block transition-opacity ${reactionPickerMessageId === message.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'}`}>
           {reactionPickerMessageId === message.id && (
             <div className="absolute right-0 top-full mt-1 z-10">
               <ReactionPicker
@@ -514,10 +580,15 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
       </div>
 
       {/* Replies */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto" {...longPressHandlers}>
         {loading ? (
           <div className="p-4">
             {Array.from({length: 3}).map((_, i) => <Skeleton.Message key={i} />)}
+          </div>
+        ) : loadError ? (
+          <div role="alert" className="flex flex-col items-center justify-center gap-3 h-32 px-4 text-center text-sm">
+            <p className="text-red-400">Couldn't load replies: {loadError}</p>
+            <button type="button" onClick={loadReplies} className="btn btn-secondary">Try again</button>
           </div>
         ) : replies.length === 0 ? (
           <div className="flex items-center justify-center h-32 text-[var(--color-text-muted)] text-sm">
@@ -527,6 +598,15 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
           <div className="p-4 space-y-4">
             {replies.map((reply) => (
               <div key={reply.id} data-message-id={reply.id} className={`flex gap-3 group relative px-2 -mx-2 rounded ${highlightedId === reply.id ? 'msg-highlight' : ''}`}>
+                {editingReplyId !== reply.id && (
+                  <button
+                    type="button"
+                    className={actionsButtonClass}
+                    onClick={(e) => openActionMenuFromButton(e, reply.id)}
+                    aria-label="Reply actions"
+                    aria-haspopup="menu"
+                  >...</button>
+                )}
                 <div
                   className={`w-8 h-8 rounded bg-slack-green flex-shrink-0 flex items-center justify-center text-white text-sm font-medium ${reply.author?.id ? 'cursor-pointer hover:opacity-80' : ''}`}
                   onClick={() => reply.author?.id && setProfileUserId(reply.author.id)}
@@ -602,8 +682,8 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
                         <span className="text-[var(--color-text-muted)] flex-1">
                           <kbd className="px-1 bg-[var(--color-bg-tertiary)] rounded">Enter</kbd> save · <kbd className="px-1 bg-[var(--color-bg-tertiary)] rounded">Esc</kbd> cancel
                         </span>
-                        <button onClick={handleCancelEditReply} className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">Cancel</button>
-                        <button onClick={handleSaveEditReply} className="text-slack-blue hover:underline">Save</button>
+                        <button type="button" onClick={handleCancelEditReply} className="min-h-[44px] min-w-[44px] px-2 md:min-h-0 md:min-w-0 md:px-0 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">Cancel</button>
+                        <button type="button" onClick={handleSaveEditReply} className="min-h-[44px] min-w-[44px] px-2 md:min-h-0 md:min-w-0 md:px-0 text-slack-blue hover:underline">Save</button>
                       </div>
                     </div>
                   ) : (
@@ -626,16 +706,21 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
                                 alt={att.filename}
                                 className="max-w-sm max-h-60 rounded cursor-pointer"
                                 loading="lazy"
+                                role="button"
+                                tabIndex={0}
+                                aria-label={`Open image ${att.filename}`}
                                 onClick={() => setLightboxImage({ src: att.url, alt: att.filename })}
+                                onKeyDown={onActivateKey(() => setLightboxImage({ src: att.url, alt: att.filename }))}
                               />
-                              <div className="absolute bottom-2 right-2 opacity-0 group-hover/img:opacity-100 transition-opacity">
+                              <div className="absolute bottom-2 right-2 opacity-100 sm:opacity-0 sm:group-hover/img:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleDownload(att.url, att.filename);
                                   }}
-                                  className="bg-gray-900/80 text-white px-2 py-1 rounded text-xs hover:bg-gray-900 flex items-center gap-1"
+                                  className="bg-gray-900/80 text-white px-2 py-1 rounded text-xs hover:bg-gray-900 flex items-center justify-center gap-1 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0"
                                   title="Download"
+                                  aria-label={`Download ${att.filename}`}
                                 >
                                   <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -650,13 +735,13 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
                               <video src={att.url} controls className="max-w-sm rounded" />
                               {/* Top-right, not bottom — the native <video controls>
                                   bar already occupies the bottom edge. */}
-                              <div className="absolute top-2 right-2 opacity-0 group-hover/video:opacity-100 transition-opacity">
+                              <div className="absolute top-2 right-2 opacity-100 sm:opacity-0 sm:group-hover/video:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleDownload(att.url, att.filename);
                                   }}
-                                  className="bg-gray-900/80 text-white px-2 py-1 rounded text-xs hover:bg-gray-900 flex items-center gap-1"
+                                  className="bg-gray-900/80 text-white px-2 py-1 rounded text-xs hover:bg-gray-900 flex items-center justify-center gap-1 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0"
                                   title="Download"
                                   aria-label={`Download ${att.filename}`}
                                 >
@@ -680,8 +765,9 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
                                 </div>
                                 <button
                                   onClick={() => handleDownload(att.url, att.filename)}
-                                  className="p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors"
+                                  className="p-1 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors"
                                   title="Download"
+                                  aria-label={`Download ${att.filename}`}
                                 >
                                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -704,7 +790,7 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
                 </div>
                 {/* Hover toolbar for reply: react, edit (own), delete (own) */}
                 {editingReplyId !== reply.id && (
-                  <div className="absolute right-0 top-0 z-10 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] rounded">
+                  <div className={`absolute right-0 top-0 z-10 hidden sm:flex transition-opacity items-center gap-1 bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] rounded ${reactionPickerMessageId === reply.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'}`}>
                     {reactionPickerMessageId === reply.id && (
                       <div className="absolute right-0 top-full mt-1 z-10">
                         <ReactionPicker
@@ -752,6 +838,13 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
         )}
       </div>
 
+      {/* Announces replies from other people to screen readers. A dedicated
+          region (rather than aria-live on the list) so loading or editing
+          existing replies isn't re-announced. */}
+      <div className="sr-only" role="log" aria-live="polite" aria-relevant="additions">
+        {liveAnnouncement && <div key={liveAnnouncement.id}>{liveAnnouncement.text}</div>}
+      </div>
+
       {/* Reply Input */}
       <form onSubmit={handleSend} className="p-4 border-t border-[var(--color-border)]">
         {/* File error */}
@@ -791,7 +884,9 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
                 <button
                   type="button"
                   onClick={() => removeFile(index)}
-                  className="absolute -top-2 -right-2 w-5 h-5 bg-red-500 text-white rounded-full text-xs hover:bg-red-600 flex items-center justify-center"
+                  // before: pseudo-element extends the hit area to ~44px without growing the badge
+                  className="absolute -top-2 -right-2 w-5 h-5 bg-red-500 text-white rounded-full text-xs hover:bg-red-600 flex items-center justify-center before:absolute before:-inset-3 before:content-['']"
+                  aria-label={`Remove ${preview.name}`}
                 >
                   ×
                 </button>
@@ -890,6 +985,41 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
           onStartDM={profileUserId !== user?.id ? onStartDM : null}
         />
       )}
+
+      {/* Mobile reaction picker (opened from the actions menu) — the inline
+          picker lives in the hover toolbar, which is hidden below `sm`. */}
+      {reactionPickerMessageId && (
+        <div className="sm:hidden fixed inset-0 z-[10000]" role="dialog" aria-modal="true" aria-label="Add reaction">
+          <div className="absolute inset-0 bg-black/50" aria-hidden="true" onClick={() => setReactionPickerMessageId(null)} />
+          <div className="absolute bottom-0 left-0 right-0 pb-[env(safe-area-inset-bottom)]">
+            <ReactionPicker
+              onSelect={(emoji) => handleAddReaction(reactionPickerMessageId, emoji)}
+              onClose={() => setReactionPickerMessageId(null)}
+            />
+          </div>
+        </div>
+      )}
+
+      <ContextMenu
+        isOpen={actionMenu !== null}
+        position={actionMenu || { x: 0, y: 0 }}
+        onClose={() => setActionMenu(null)}
+        items={(() => {
+          const id = actionMenu?.messageId;
+          if (!id) return [];
+          const isParent = id === message.id;
+          const target = isParent ? message : replies.find(r => r.id === id);
+          if (!target) return [];
+          const isOwnReply = !isParent && target.author?.id === user.id;
+          return [
+            { label: 'Add Reaction', icon: '😀', onClick: () => setReactionPickerMessageId(id) },
+            { label: 'Copy Text', icon: '📋', onClick: () => handleCopyText(target.content), show: !!target.content },
+            { divider: true, label: 'divider', onClick: () => {}, show: isOwnReply },
+            { label: 'Edit Reply', icon: '✏️', onClick: () => handleStartEditReply(target), show: isOwnReply },
+            { label: 'Delete Reply', icon: '🗑️', variant: 'danger', onClick: () => setDeleteReplyId(id), show: isOwnReply },
+          ];
+        })()}
+      />
 
       <ConfirmDialog
         isOpen={deleteReplyId !== null}

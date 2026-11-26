@@ -2,6 +2,9 @@ import { Platform } from 'react-native';
 import api from './api';
 
 let WidgetBridge = null;
+// Bumped by clearWidgetData() so an in-flight updateWidgetGigData() from
+// before a sign-out can't repopulate the widget afterwards.
+let widgetGeneration = 0;
 
 if (Platform.OS === 'ios') {
   try {
@@ -18,10 +21,14 @@ if (Platform.OS === 'ios') {
 export async function updateWidgetGigData() {
   if (!WidgetBridge) return;
 
+  const generation = widgetGeneration;
   try {
     const gigs = await api.getGigsFromAllWorkspaces(null, {
       from: new Date().toISOString(),
     });
+    // Signed out (clearWidgetData) while the request was in flight — don't
+    // write the previous account's gig back to the widget.
+    if (generation !== widgetGeneration) return;
 
     if (!gigs || !Array.isArray(gigs)) {
       WidgetBridge.updateWidgetData('null');
@@ -58,6 +65,20 @@ export async function updateWidgetGigData() {
   } catch (err) {
     // Silently fail — widget data is non-critical
     console.warn('Widget update failed:', err.message);
+  }
+}
+
+/**
+ * Blank the widget (sign-out / session expiry / account deletion). The native
+ * bridge writes to the App Group and reloads the widget timelines itself.
+ */
+export function clearWidgetData() {
+  widgetGeneration += 1;
+  if (!WidgetBridge) return;
+  try {
+    WidgetBridge.updateWidgetData('null');
+  } catch {
+    // Silently fail — widget data is non-critical
   }
 }
 

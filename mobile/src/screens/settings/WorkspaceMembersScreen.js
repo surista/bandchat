@@ -23,6 +23,7 @@ import api from '../../services/api';
 import { useLayout } from '../../hooks/useLayout';
 import PressableRow from '../../components/PressableRow';
 import ActionSheet from '../../components/ActionSheet';
+import ErrorState from '../../components/ErrorState';
 
 export default function WorkspaceMembersScreen({ route, navigation }) {
   const { workspaceId } = route.params;
@@ -59,14 +60,16 @@ export default function WorkspaceMembersScreen({ route, navigation }) {
     }).catch(() => {});
   }, []);
 
+  const [loadError, setLoadError] = useState(false);
   const loadMembers = useCallback(async () => {
     try {
       const ws = await api.getWorkspace(workspaceId);
       setMembers(ws.members || []);
       const me = (ws.members || []).find(m => m.userId === user?.id);
       setIsAdmin(me?.role === 'ADMIN');
+      setLoadError(false);
     } catch (err) {
-      // silently fail
+      setLoadError(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -186,7 +189,7 @@ export default function WorkspaceMembersScreen({ route, navigation }) {
         delayLongPress={400}
       >
         <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
-          <Text style={styles.avatarText}>{getInitial(displayName)}</Text>
+          <Text style={[styles.avatarText, { color: colors.primaryText }]}>{getInitial(displayName)}</Text>
         </View>
         <View style={styles.memberInfo}>
           <View style={styles.nameRow}>
@@ -229,13 +232,28 @@ export default function WorkspaceMembersScreen({ route, navigation }) {
         // Large-title header is translucent on iOS; inset the list (count bar
         // included, as the list header) so nothing renders underneath it.
         contentInsetAdjustmentBehavior="automatic"
-        ListHeaderComponent={
+        // A failed load used to render as a bare "0 members" bar.
+        ListEmptyComponent={loadError ? (
+          <ErrorState
+            iconName="cloud-offline-outline"
+            title="Couldn't load members"
+            message="Check your connection and try again."
+            onRetry={() => { setLoading(true); loadMembers(); }}
+          />
+        ) : (
+          <ErrorState
+            iconName="people-outline"
+            title="No members yet"
+            message="Invite your bandmates to get started."
+          />
+        )}
+        ListHeaderComponent={loadError && visibleMembers.length === 0 ? null : (
           <View style={[styles.countBar, { backgroundColor: colors.bgSecondary }]}>
             <Text style={[styles.countText, { color: colors.textSecondary }]}>
               {visibleMembers.length} member{visibleMembers.length !== 1 ? 's' : ''}
             </Text>
           </View>
-        }
+        )}
         contentContainerStyle={[styles.listContent, isTablet && { maxWidth: contentMaxWidth, alignSelf: 'center', width: '100%' }]}
         refreshControl={
           <RefreshControl
@@ -258,7 +276,10 @@ export default function WorkspaceMembersScreen({ route, navigation }) {
           { label: 'Reset Password', onPress: openPasswordReset },
           { label: 'Remove from Workspace', destructive: true, onPress: openRemoveConfirm },
         ]}
-        onClose={() => { setShowActions(false); setSelectedMember(null); }}
+        // Only hide the sheet. ActionSheet calls onClose *before* the chosen
+        // action, so clearing selectedMember here meant Remove and Reset
+        // Password opened with no member and did nothing / threw.
+        onClose={() => setShowActions(false)}
       />
 
       {/* Remove Confirmation Modal */}
@@ -331,6 +352,7 @@ export default function WorkspaceMembersScreen({ route, navigation }) {
               placeholder="Min 8, upper + lower + number"
               placeholderTextColor={colors.textSecondary}
               secureTextEntry
+              textContentType="newPassword"
               autoCapitalize="none"
               autoCorrect={false}
               editable={!resettingPassword}
@@ -344,6 +366,7 @@ export default function WorkspaceMembersScreen({ route, navigation }) {
               placeholder="Re-enter password"
               placeholderTextColor={colors.textSecondary}
               secureTextEntry
+              textContentType="newPassword"
               autoCapitalize="none"
               autoCorrect={false}
               editable={!resettingPassword}
@@ -357,6 +380,7 @@ export default function WorkspaceMembersScreen({ route, navigation }) {
               placeholder="Verify your identity"
               placeholderTextColor={colors.textSecondary}
               secureTextEntry
+              textContentType="password"
               autoCapitalize="none"
               autoCorrect={false}
               editable={!resettingPassword}

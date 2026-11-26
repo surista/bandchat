@@ -26,7 +26,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import api from '../../services/api';
-import { errorNotification } from '../../utils/haptics';
+import { warningNotification } from '../../utils/haptics';
 import { useLayout } from '../../hooks/useLayout';
 
 // See LoginScreen — hide the Link Google button when the build wasn't
@@ -447,7 +447,7 @@ export default function SecurityScreen() {
           </Text>
           <TouchableOpacity
             style={[styles.dangerButton]}
-            onPress={() => { errorNotification(); setShowDeleteModal(true); }}
+            onPress={() => { warningNotification(); setShowDeleteModal(true); }}
             activeOpacity={0.7}
             accessibilityRole="button"
             accessibilityLabel="Delete my account"

@@ -89,6 +89,7 @@ export default function InviteScreen({ route }) {
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Regenerate',
+          style: 'destructive',
           onPress: async () => {
             setRegenerating(true);
             try {
@@ -175,7 +176,7 @@ export default function InviteScreen({ route }) {
               onPress={handleCopy}
               activeOpacity={0.7}
             >
-              <Text style={styles.actionButtonText}>
+              <Text style={[styles.actionButtonText, { color: colors.primaryText }]}>
                 {copied ? 'Copied!' : 'Copy'}
               </Text>
             </TouchableOpacity>
@@ -184,7 +185,7 @@ export default function InviteScreen({ route }) {
               onPress={handleShare}
               activeOpacity={0.7}
             >
-              <Text style={styles.actionButtonText}>Share</Text>
+              <Text style={[styles.actionButtonText, { color: colors.primaryText }]}>Share</Text>
             </TouchableOpacity>
           </View>
 

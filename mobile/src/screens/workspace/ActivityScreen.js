@@ -96,6 +96,8 @@ export default function ActivityScreen({ navigation, route }) {
           parentMessage: data.parent,
           channelId: item.channelId,
           workspaceId,
+          // Scroll to and highlight the specific reply.
+          highlightMessageId: item.message?.id || null,
         });
       } catch (err) {
         toast.error('Could not open thread — the message may have been deleted.');
@@ -106,6 +108,8 @@ export default function ActivityScreen({ navigation, route }) {
       navigation.navigate('Channel', {
         channel,
         workspaceId,
+        // Jump to the mention itself rather than the bottom of the channel.
+        highlightMessageId: item.message?.id || null,
       });
     }
   }, [navigation, workspaceId, openingThreadId, toast]);

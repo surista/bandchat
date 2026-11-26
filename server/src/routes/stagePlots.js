@@ -3,9 +3,31 @@ import { authenticate } from '../middleware/auth.js';
 import { isWorkspaceMember } from '../middleware/auth.js';
 import { apiLimiter } from '../middleware/rateLimit.js';
 import prisma from '../lib/prisma.js';
+import { idsBelongToWorkspace } from '../lib/workspaceScope.js';
 import { checkText, TEXT_LIMITS } from '../lib/validators.js';
 
 const router = express.Router();
+
+// The web editor writes these numbers straight into a print document, and the
+// column is free-form JSON -- so make sure the fields that are supposed to be
+// numbers are numbers, and the plot is a sane size.
+function stagePlotDataError(data) {
+  if (data === undefined || data === null) return null;
+  if (typeof data !== 'object' || Array.isArray(data)) return 'Invalid stage plot data';
+  if (JSON.stringify(data).length > 100000) return 'Stage plot data too large (max 100KB)';
+  const isNum = (v) => v === undefined || v === null || (typeof v === 'number' && Number.isFinite(v));
+  if (!isNum(data.stageWidth) || !isNum(data.stageHeight)) return 'Invalid stage dimensions';
+  if (data.items !== undefined) {
+    if (!Array.isArray(data.items) || data.items.length > 500) return 'Invalid stage plot items';
+    for (const item of data.items) {
+      if (!item || typeof item !== 'object') return 'Invalid stage plot item';
+      for (const key of ['x', 'y', 'scale', 'rotation', 'width', 'height']) {
+        if (!isNum(item[key])) return `Invalid stage plot item ${key}`;
+      }
+    }
+  }
+  return null;
+}
 
 // Get all stage plots for a workspace
 router.get('/workspace/:workspaceId', authenticate, isWorkspaceMember, async (req, res) => {
@@ -77,8 +99,11 @@ router.post('/workspace/:workspaceId', authenticate, apiLimiter, isWorkspaceMemb
     const titleErr = checkText(title, 'Title', TEXT_LIMITS.TITLE, { required: true, minTrim: 1 });
     if (titleErr) return res.status(400).json({ error: titleErr });
 
-    if (data && JSON.stringify(data).length > 100000) {
-      return res.status(400).json({ error: 'Stage plot data too large (max 100KB)' });
+    const dataErr = stagePlotDataError(data);
+    if (dataErr) return res.status(400).json({ error: dataErr });
+
+    if (gigId && !(await idsBelongToWorkspace('gig', [gigId], req.params.workspaceId))) {
+      return res.status(400).json({ error: 'Gig not found in this workspace' });
     }
 
     const stagePlot = await prisma.stagePlot.create({
@@ -146,8 +171,11 @@ router.put('/:id', authenticate, apiLimiter, async (req, res) => {
       if (titleErr) return res.status(400).json({ error: titleErr });
     }
 
-    if (data && JSON.stringify(data).length > 100000) {
-      return res.status(400).json({ error: 'Stage plot data too large (max 100KB)' });
+    const dataErr = stagePlotDataError(data);
+    if (dataErr) return res.status(400).json({ error: dataErr });
+
+    if (gigId && !(await idsBelongToWorkspace('gig', [gigId], existing.workspaceId))) {
+      return res.status(400).json({ error: 'Gig not found in this workspace' });
     }
 
     const updateData = {};

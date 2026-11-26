@@ -3,7 +3,7 @@ import { authenticate, isWorkspaceMember } from '../middleware/auth.js';
 import { apiLimiter } from '../middleware/rateLimit.js';
 import prisma, { USER_SELECT_BRIEF } from '../lib/prisma.js';
 import { isAllowedUploadUrl } from '../lib/validateUrl.js';
-import { deleteFile, isR2Url } from '../lib/storage.js';
+import { deleteUploadedFiles, resolveUploadSize } from '../lib/uploadRefs.js';
 import { safeDecrementStorage } from './uploads.js';
 import { getPlanLimits } from '../lib/planLimits.js';
 import { triggerWebsiteSync } from '../services/websiteDeployment.js';
@@ -617,12 +617,12 @@ router.delete('/:songId', authenticate, async (req, res) => {
       where: { songId: req.params.songId },
       select: { url: true, size: true },
     });
+    // Only files nothing else references are removed, and only those give
+    // storage back (see lib/uploadRefs.js).
+    const deletedUrls = await deleteUploadedFiles(songAttachments.map(att => att.url));
     let freedBytes = 0;
-    for (const att of songAttachments) {
-      if (isR2Url(att.url)) {
-        try { await deleteFile(att.url); } catch { /* best effort */ }
-      }
-      freedBytes += att.size || 0;
+    for (const url of deletedUrls) {
+      freedBytes += songAttachments.find(att => att.url === url)?.size || 0;
     }
     if (freedBytes > 0) {
       await safeDecrementStorage(song.workspaceId, freedBytes).catch(() => {});
@@ -709,13 +709,30 @@ router.post('/:songId/attachments', authenticate, async (req, res) => {
       return res.status(400).json({ error: urlCheck.error || 'Invalid URL' });
     }
 
+    if (typeof filename !== 'string' || filename.length > 255) {
+      return res.status(400).json({ error: 'Filename must be 255 characters or less' });
+    }
+    if (type !== undefined && (typeof type !== 'string' || type.length > 50)) {
+      return res.status(400).json({ error: 'Invalid attachment type' });
+    }
+
+    // Size comes from R2, not the request -- it is what delete subtracts from
+    // the workspace's storage counter.
+    const realSize = await resolveUploadSize(url, size);
+    if (realSize === null) {
+      return res.status(400).json({ error: 'Attachment could not be verified. Please upload it again.' });
+    }
+    const storedSize = realSize !== undefined
+      ? realSize
+      : (Number.isInteger(size) && size > 0 && size <= 500 * 1024 * 1024 ? size : null);
+
     const attachment = await prisma.songAttachment.create({
       data: {
         songId: req.params.songId,
         filename,
         url,
         type: type || 'file',
-        size
+        size: storedSize
       }
     });
 
@@ -758,10 +775,8 @@ router.delete('/:songId/attachments/:attachmentId', authenticate, async (req, re
     }
 
     // Clean up R2 file and track storage
-    if (isR2Url(attachment.url)) {
-      try { await deleteFile(attachment.url); } catch { /* best effort */ }
-    }
-    if (attachment.size) {
+    const deletedUrls = await deleteUploadedFiles([attachment.url]);
+    if (attachment.size && deletedUrls.has(attachment.url)) {
       await safeDecrementStorage(attachment.song.workspaceId, attachment.size).catch(() => {});
     }
 

@@ -119,7 +119,10 @@ export default function useMessageActions({ findMessage, extraActions = {}, work
             if (!filename || !filename.match(/\.(jpg|jpeg|png|gif|webp)$/i)) {
               filename = `image-${Date.now()}.jpg`;
             }
-            file = await File.downloadFileAsync(img.url, new Directory(Paths.cache), { idempotent: true });
+            // Explicit File target, not a bare Directory — see ImageViewer: the
+            // name then comes from R2's headers without an extension and
+            // saveToLibraryAsync rejects it.
+            file = await File.downloadFileAsync(img.url, new File(Paths.cache, filename), { idempotent: true });
             await MediaLibrary.saveToLibraryAsync(file.uri);
             Alert.alert('Saved', 'Image saved to your photo library.');
           } catch (err) {
@@ -159,7 +162,7 @@ export default function useMessageActions({ findMessage, extraActions = {}, work
             // especially on cellular, so let the user know it's in progress
             // rather than leaving them staring at a dismissed action sheet.
             toast.info('Downloading video…');
-            file = await File.downloadFileAsync(video.url, new Directory(Paths.cache), { idempotent: true });
+            file = await File.downloadFileAsync(video.url, new File(Paths.cache, filename), { idempotent: true });
             await MediaLibrary.saveToLibraryAsync(file.uri);
             Alert.alert('Saved', 'Video saved to your photo library.');
           } catch (err) {
@@ -216,10 +219,15 @@ export default function useMessageActions({ findMessage, extraActions = {}, work
     try {
       await api.updateMessage(messageId, content);
     } catch (err) {
-      // silently fail
+      // Stay in edit mode and report it. Returning false lets the composer
+      // put the text back — this used to close the edit with the message
+      // unchanged, the typed text gone and no error.
+      toast.error(err.message || 'Couldn\'t save your edit');
+      return false;
     }
     setEditingMessage(null);
-  }, []);
+    return true;
+  }, [toast]);
 
   const handleCancelEdit = useCallback(() => {
     setEditingMessage(null);

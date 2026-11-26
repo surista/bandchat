@@ -27,12 +27,28 @@ const PRODUCT_IDS = {
   lifetime: 'bandchat_pro_lifetime',
 };
 
-// Fallback prices shown while real prices load from RevenueCat
-const FALLBACK_PRICES = {
-  [PRODUCT_IDS.monthly]: '$4.99/mo',
-  [PRODUCT_IDS.annual]: '$39.99/yr',
-  [PRODUCT_IDS.lifetime]: '$99.99',
-};
+// Shown in place of a price the store hasn't given us. Never a hardcoded
+// amount: the real price is localized per storefront (currency, tax, regional
+// pricing), and showing "$4.99" next to a live Subscribe button to someone
+// who will be charged something else is a store-policy problem.
+const PRICE_PLACEHOLDER = '\u2014';
+
+/**
+ * "Save N%" for annual vs. twelve months of monthly, from the store's own
+ * numbers. Null when either product is missing, the currencies differ, or
+ * annual isn't actually cheaper — the card then says "Billed yearly".
+ */
+function annualSavingsPercent(monthlyPkg, annualPkg) {
+  const monthly = monthlyPkg?.product;
+  const annual = annualPkg?.product;
+  if (!monthly || !annual) return null;
+  if (monthly.currencyCode !== annual.currencyCode) return null;
+  const monthlyPrice = Number(monthly.price);
+  const annualPrice = Number(annual.price);
+  if (!(monthlyPrice > 0) || !(annualPrice > 0)) return null;
+  const percent = Math.round((1 - annualPrice / (monthlyPrice * 12)) * 100);
+  return percent > 0 ? percent : null;
+}
 
 const PRO_FEATURES = [
   { icon: 'people', label: 'Unlimited band members' },
@@ -64,6 +80,10 @@ export default function UpgradeScreen({ route }) {
   const [storePrices, setStorePrices] = useState({});
   // Whether the store (RevenueCat) is available for purchases
   const [storeAvailable, setStoreAvailable] = useState(true);
+  // Restoring doesn't need an offering — only a working SDK. Kept separate so
+  // "nothing to sell right now" doesn't also lock people out of a plan they
+  // already paid for.
+  const [restoreAvailable, setRestoreAvailable] = useState(true);
 
   // Load plan status and RevenueCat offerings in parallel on mount
   useEffect(() => {
@@ -90,7 +110,12 @@ export default function UpgradeScreen({ route }) {
     try {
       const offerings = await Purchases.getOfferings();
       const current = offerings.current;
-      if (!current) return;
+      if (!current || !current.availablePackages?.length) {
+        // Nothing to sell (no current offering configured, or the store
+        // returned no products) — same as the store being unreachable.
+        setStoreAvailable(false);
+        return;
+      }
 
       const pkgMap = {};
       const priceMap = {};
@@ -114,16 +139,23 @@ export default function UpgradeScreen({ route }) {
 
       setPackages(pkgMap);
       setStorePrices(priceMap);
+      if (!Object.values(PRODUCT_IDS).some(id => pkgMap[id])) {
+        // An offering exists but none of our products are in it.
+        setStoreAvailable(false);
+      }
     } catch (err) {
       console.log('RevenueCat offerings unavailable:', err.message);
       // If RevenueCat isn't configured (missing API key) or SDK not ready, disable purchases
       setStoreAvailable(false);
+      setRestoreAvailable(false);
     }
   };
 
-  const getPrice = (productId) => {
-    return storePrices[productId] || FALLBACK_PRICES[productId];
-  };
+  // Real store price, or null until/unless the store provides one.
+  const getPrice = (productId) => storePrices[productId] || null;
+  // A card can only be bought when the store returned its package and price.
+  const canBuy = (productId) => !!packages[productId] && !!storePrices[productId];
+  const annualSavings = annualSavingsPercent(packages[PRODUCT_IDS.monthly], packages[PRODUCT_IDS.annual]);
 
   const handlePurchase = async (productId) => {
     if (!storeAvailable) {
@@ -143,10 +175,27 @@ export default function UpgradeScreen({ route }) {
       const { customerInfo } = await Purchases.purchasePackage(pkg);
 
       if (customerInfo.entitlements.active['BandChat Pro']) {
-        // Sync the activated plan to the BandChat server
-        await api.activatePurchase(workspaceId);
-        await loadPlan();
-        toast.success('Welcome to Pro! All features unlocked for this workspace.');
+        // Sync the activated plan to the BandChat server. The store has
+        // already taken payment at this point, so a failure here must not
+        // fall through to the "Purchase Failed" alert below.
+        let activated = false;
+        for (let attempt = 0; attempt < 2 && !activated; attempt++) {
+          try {
+            await api.activatePurchase(workspaceId);
+            activated = true;
+          } catch {
+            if (attempt === 0) await new Promise(r => setTimeout(r, 1500));
+          }
+        }
+        if (activated) {
+          await loadPlan();
+          toast.success('Welcome to Pro! All features unlocked for this workspace.');
+        } else {
+          Alert.alert(
+            'Payment received',
+            'Your purchase went through, but we couldn\'t reach BandChat to unlock Pro for this workspace. Tap Restore Purchases once you\'re back online to finish — you won\'t be charged again.'
+          );
+        }
       } else {
         Alert.alert('Purchase Issue', 'Purchase completed but Pro entitlement was not found. Please restore purchases or contact support.');
       }
@@ -168,7 +217,7 @@ export default function UpgradeScreen({ route }) {
   };
 
   const handleRestore = async () => {
-    if (!storeAvailable) {
+    if (!restoreAvailable) {
       Alert.alert('Store Unavailable', 'In-app purchases are not available right now. Please try again later.');
       return;
     }
@@ -185,7 +234,10 @@ export default function UpgradeScreen({ route }) {
         await loadPlan();
         toast.success('Your Pro plan has been restored');
       } else {
-        Alert.alert('No Active Subscription', 'No active Pro subscription was found for this Apple ID / Google account.');
+        Alert.alert(
+          'No Active Subscription',
+          `No active Pro subscription was found for this ${Platform.OS === 'ios' ? 'Apple ID' : 'Google account'}.`
+        );
       }
     } catch (err) {
       Alert.alert('Restore Failed', err.message || 'Something went wrong. Please try again.');
@@ -271,16 +323,18 @@ export default function UpgradeScreen({ route }) {
                 onPress={() => handlePurchase(PRODUCT_IDS.monthly)}
                 loading={purchasing === PRODUCT_IDS.monthly}
                 disabled={!!purchasing || restoring || !storeAvailable}
+                unavailable={!canBuy(PRODUCT_IDS.monthly)}
               />
               <PricingCard
                 title="Annual"
                 price={getPrice(PRODUCT_IDS.annual)}
-                description="Save 33%"
+                description={annualSavings ? `Save ${annualSavings}%` : 'Billed yearly'}
                 badge="Best Value"
                 colors={colors}
                 onPress={() => handlePurchase(PRODUCT_IDS.annual)}
                 loading={purchasing === PRODUCT_IDS.annual}
                 disabled={!!purchasing || restoring || !storeAvailable}
+                unavailable={!canBuy(PRODUCT_IDS.annual)}
                 highlighted
               />
               <PricingCard
@@ -291,6 +345,7 @@ export default function UpgradeScreen({ route }) {
                 onPress={() => handlePurchase(PRODUCT_IDS.lifetime)}
                 loading={purchasing === PRODUCT_IDS.lifetime}
                 disabled={!!purchasing || restoring || !storeAvailable}
+                unavailable={!canBuy(PRODUCT_IDS.lifetime)}
               />
             </View>
           </>
@@ -338,7 +393,7 @@ export default function UpgradeScreen({ route }) {
           <TouchableOpacity
             style={styles.restoreButton}
             onPress={handleRestore}
-            disabled={restoring || !!purchasing || !storeAvailable}
+            disabled={restoring || !!purchasing || !restoreAvailable}
             accessibilityRole="button"
             accessibilityLabel="Restore purchases"
           >
@@ -384,19 +439,27 @@ export default function UpgradeScreen({ route }) {
   );
 }
 
-function PricingCard({ title, price, description, badge, colors, onPress, loading, disabled, highlighted }) {
+function PricingCard({ title, price, description, badge, colors, onPress, loading, disabled, unavailable, highlighted }) {
+  // `unavailable`: the store gave us no package/price for this product — the
+  // card stays visible (so the layout doesn't jump) but can't be bought.
+  const isDisabled = disabled || unavailable;
+  const buttonLabel = unavailable ? 'Unavailable' : (title === 'Lifetime' ? 'Buy Now' : 'Subscribe');
   return (
     <TouchableOpacity
       style={[
         styles.pricingCard,
         { backgroundColor: colors.bgSecondary, borderColor: highlighted ? '#059669' : colors.border },
         highlighted && styles.pricingCardHighlighted,
+        unavailable && styles.pricingCardUnavailable,
       ]}
       onPress={onPress}
-      disabled={disabled}
+      disabled={isDisabled}
       activeOpacity={0.7}
       accessibilityRole="button"
-      accessibilityLabel={`${title} plan, ${price}. ${description}`}
+      accessibilityState={{ disabled: !!isDisabled }}
+      accessibilityLabel={unavailable
+        ? `${title} plan, currently unavailable`
+        : `${title} plan, ${price}. ${description}`}
     >
       {badge && (
         <View style={styles.badge}>
@@ -404,15 +467,13 @@ function PricingCard({ title, price, description, badge, colors, onPress, loadin
         </View>
       )}
       <Text style={[styles.pricingTitle, { color: colors.textPrimary }]}>{title}</Text>
-      <Text style={[styles.pricingPrice, { color: highlighted ? '#059669' : colors.textPrimary }]}>{price}</Text>
+      <Text style={[styles.pricingPrice, { color: highlighted ? '#059669' : colors.textPrimary }]}>{price || PRICE_PLACEHOLDER}</Text>
       <Text style={[styles.pricingDesc, { color: colors.textSecondary }]}>{description}</Text>
       {loading ? (
         <ActivityIndicator size="small" color="#fff" style={styles.pricingButton} />
       ) : (
         <View style={[styles.pricingButton, highlighted && { backgroundColor: '#059669' }]}>
-          <Text style={styles.pricingButtonText}>
-            {title === 'Lifetime' ? 'Buy Now' : 'Subscribe'}
-          </Text>
+          <Text style={styles.pricingButtonText}>{buttonLabel}</Text>
         </View>
       )}
     </TouchableOpacity>
@@ -433,6 +494,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   tabletContainer: { maxWidth: 700, width: '100%', alignSelf: 'center' },
+  pricingCardUnavailable: { opacity: 0.5 },
   scrollContent: {
     padding: 16,
     paddingBottom: 40,

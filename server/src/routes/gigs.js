@@ -4,7 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { authenticate, isWorkspaceMember, isWorkspaceAdmin } from '../middleware/auth.js';
 import { apiLimiter } from '../middleware/rateLimit.js';
 import prisma, { USER_SELECT_BRIEF } from '../lib/prisma.js';
-import { deleteFile, isR2Url } from '../lib/storage.js';
+import { deleteUploadedFiles } from '../lib/uploadRefs.js';
 import { safeDecrementStorage } from './uploads.js';
 import { parseICS, parseICSMultiple } from '../lib/icsParser.js';
 import { isAllowedUploadUrl } from '../lib/validateUrl.js';
@@ -946,8 +946,14 @@ router.post('/workspace/:workspaceId', authenticate, apiLimiter, isWorkspaceMemb
       }
     } else {
       // Send push notification to workspace members
+      // Personal events are only visible to their creator + admins, so the
+      // push (title, date, venue) must not go to the rest of the workspace.
       const wsMembers = await prisma.workspaceMember.findMany({
-        where: { workspaceId: req.params.workspaceId, userId: { not: req.user.id } },
+        where: {
+          workspaceId: req.params.workspaceId,
+          userId: { not: req.user.id },
+          ...(gig.isPersonal && { role: 'ADMIN' })
+        },
         select: { userId: true }
       });
       const gigDateStr = gig.date ? new Date(gig.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
@@ -1432,8 +1438,15 @@ router.put('/:gigId', authenticate, async (req, res) => {
     }
 
     // Send push notification for gig update
+    // Personal events: creator + admins only (see the create path).
     const wsMembers = await prisma.workspaceMember.findMany({
-      where: { workspaceId: gig.workspaceId, userId: { not: req.user.id } },
+      where: {
+        workspaceId: gig.workspaceId,
+        userId: { not: req.user.id },
+        ...(gig.isPersonal && {
+          OR: [{ role: 'ADMIN' }, ...(gig.createdById ? [{ userId: gig.createdById }] : [])]
+        })
+      },
       select: { userId: true }
     });
     const gigDateStr = gig.date ? new Date(gig.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
@@ -1516,6 +1529,20 @@ router.put('/:gigId/complete', authenticate, async (req, res) => {
     // Only admins can complete locked gigs
     if (existingGig.isLocked && membership.role !== 'ADMIN') {
       return res.status(403).json({ error: 'Only admins can modify locked gigs' });
+    }
+
+    // A personal event belongs to its creator (+ admins); other members
+    // shouldn't be able to act on it even if they learn its id.
+    if (existingGig.isPersonal && existingGig.createdById !== req.user.id && membership.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not authorized to modify this event' });
+    }
+
+    // Only a confirmed gig can be completed. Without this, any member could
+    // take a tentative (PENDING) gig straight to COMPLETED -- skipping the
+    // admin confirm/reject step and auto-creating its kitty pay transaction --
+    // or resurrect a cancelled one.
+    if (existingGig.status !== 'SCHEDULED') {
+      return res.status(400).json({ error: 'Only a confirmed gig can be marked completed' });
     }
 
     // If no songIds provided but gig has setlists, use all setlist songs
@@ -1628,7 +1655,8 @@ router.put('/:gigId/complete', authenticate, async (req, res) => {
     });
 
     const io = req.app.get('io');
-    io.to(`workspace:${gig.workspaceId}`).emit('gig:completed', updatedGig);
+    // Carries the full gig (notes, pay) -- personal events go to creator + admins only.
+    await emitGigEvent(io, 'gig:completed', updatedGig);
 
     // Auto-create kitty transaction for gig pay
     if (existingGig.pay && existingGig.pay > 0) {
@@ -1740,12 +1768,12 @@ router.delete('/:gigId', authenticate, async (req, res) => {
       where: { gigId: req.params.gigId },
       select: { url: true, size: true },
     });
+    // Only files nothing else references are removed, and only those give
+    // storage back (see lib/uploadRefs.js).
+    const deletedUrls = await deleteUploadedFiles(gigMediaFiles.map(m => m.url));
     let freedBytes = 0;
-    for (const m of gigMediaFiles) {
-      if (isR2Url(m.url)) {
-        try { await deleteFile(m.url); } catch { /* best effort */ }
-      }
-      freedBytes += m.size || 0;
+    for (const url of deletedUrls) {
+      freedBytes += gigMediaFiles.find(m => m.url === url)?.size || 0;
     }
     if (freedBytes > 0) {
       await safeDecrementStorage(gig.workspaceId, freedBytes).catch(() => {});
@@ -1911,9 +1939,13 @@ router.get('/:gigId/media', authenticate, async (req, res) => {
       return res.status(404).json({ error: 'Gig not found' });
     }
 
-    const isMember = gig.workspace.members.some(m => m.userId === req.user.id);
-    if (!isMember) {
+    const callerMembership = gig.workspace.members.find(m => m.userId === req.user.id);
+    if (!callerMembership) {
       return res.status(403).json({ error: 'Not a workspace member' });
+    }
+    // Personal events are visible to their creator + admins only.
+    if (gig.isPersonal && gig.createdById !== req.user.id && callerMembership.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not authorized to view this event' });
     }
 
     const media = await prisma.gigMedia.findMany({
@@ -1959,9 +1991,13 @@ router.post('/:gigId/media', authenticate, apiLimiter, async (req, res) => {
       return res.status(404).json({ error: 'Gig not found' });
     }
 
-    const isMember = gig.workspace.members.some(m => m.userId === req.user.id);
-    if (!isMember) {
+    const callerMembership = gig.workspace.members.find(m => m.userId === req.user.id);
+    if (!callerMembership) {
       return res.status(403).json({ error: 'Not a workspace member' });
+    }
+    // Personal events are visible to their creator + admins only.
+    if (gig.isPersonal && gig.createdById !== req.user.id && callerMembership.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not authorized to view this event' });
     }
 
     // Uploaded files (image, audio, video) must come from allowed storage providers
@@ -2040,10 +2076,8 @@ router.delete('/:gigId/media/:mediaId', authenticate, async (req, res) => {
     }
 
     // Clean up R2 file and decrement storage
-    if (isR2Url(media.url)) {
-      try { await deleteFile(media.url); } catch { /* best effort */ }
-    }
-    if (media.size) {
+    const deletedUrls = await deleteUploadedFiles([media.url]);
+    if (media.size && deletedUrls.has(media.url)) {
       await safeDecrementStorage(media.gig.workspaceId, media.size).catch(() => {});
     }
 
@@ -2086,9 +2120,13 @@ router.post('/:gigId/setlists', authenticate, async (req, res) => {
       return res.status(404).json({ error: 'Gig not found' });
     }
 
-    const isMember = gig.workspace.members.some(m => m.userId === req.user.id);
-    if (!isMember) {
+    const callerMembership = gig.workspace.members.find(m => m.userId === req.user.id);
+    if (!callerMembership) {
       return res.status(403).json({ error: 'Not a workspace member' });
+    }
+    // Personal events are visible to their creator + admins only.
+    if (gig.isPersonal && gig.createdById !== req.user.id && callerMembership.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not authorized to view this event' });
     }
 
     // Check lock status
@@ -2222,12 +2260,17 @@ router.put('/:gigId/setlists/reorder', authenticate, async (req, res) => {
 
     // Update set numbers in a transaction
     await prisma.$transaction(
-      gigSetlistIds.map((id, index) =>
-        prisma.gigSetlist.update({
-          where: { id },
-          data: { setNumber: index + 1 }
-        })
-      )
+      // updateMany scoped by gigId: a bare update({ where: { id } }) would
+      // renumber a GigSetlist belonging to any other gig -- or workspace.
+      gigSetlistIds
+        .filter((id) => typeof id === 'string')
+        .slice(0, 50)
+        .map((id, index) =>
+          prisma.gigSetlist.updateMany({
+            where: { id, gigId: req.params.gigId },
+            data: { setNumber: index + 1 }
+          })
+        )
     );
 
     const updatedGig = await prisma.gig.findUnique({
@@ -2399,10 +2442,19 @@ router.get('/workspace/:workspaceId/calendar.ics', calendarLimiter, async (req, 
     const now = new Date();
     const formatDate = (d) => new Date(d).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 
+    // RFC 5545 TEXT escaping. Line breaks MUST be escaped or stripped: a raw
+    // CR/LF in a title or venue starts a new content line, which let any member
+    // inject arbitrary properties -- or whole events -- into every
+    // subscriber's calendar.
+    const icalText = (value) => String(value ?? '')
+      .replace(/\\/g, '\\\\')
+      .replace(/\r\n|\r|\n/g, '\\n')
+      .replace(/[,;]/g, '\\$&');
+
     let ical = 'BEGIN:VCALENDAR\r\n';
     ical += 'VERSION:2.0\r\n';
-    ical += `PRODID:-//BandChat//${workspace.name}//EN\r\n`;
-    ical += `X-WR-CALNAME:${workspace.name} Gigs\r\n`;
+    ical += `PRODID:-//BandChat//${icalText(workspace.name)}//EN\r\n`;
+    ical += `X-WR-CALNAME:${icalText(workspace.name)} Gigs\r\n`;
     ical += 'CALSCALE:GREGORIAN\r\n';
     ical += 'METHOD:PUBLISH\r\n';
 
@@ -2414,13 +2466,13 @@ router.get('/workspace/:workspaceId/calendar.ics', calendarLimiter, async (req, 
       if (gig.endDate) {
         ical += `DTEND:${formatDate(gig.endDate)}\r\n`;
       }
-      ical += `SUMMARY:(${workspace.name.replace(/[,;\\]/g, '\\$&')}) ${(gig.title || '').replace(/[,;\\]/g, '\\$&')}\r\n`;
+      ical += `SUMMARY:(${icalText(workspace.name)}) ${icalText(gig.title)}\r\n`;
       if (gig.venue || gig.address) {
         const location = [gig.venue, gig.address].filter(Boolean).join(', ');
-        ical += `LOCATION:${location.replace(/[,;\\]/g, '\\$&')}\r\n`;
+        ical += `LOCATION:${icalText(location)}\r\n`;
       }
       if (gig.notes) {
-        ical += `DESCRIPTION:${gig.notes.replace(/\n/g, '\\n').replace(/[,;\\]/g, '\\$&')}\r\n`;
+        ical += `DESCRIPTION:${icalText(gig.notes)}\r\n`;
       }
       ical += 'END:VEVENT\r\n';
     }
@@ -2543,7 +2595,7 @@ router.put('/:gigId/my-attendance', authenticate, apiLimiter, async (req, res) =
     // Get the gig and verify user is a workspace member
     const gig = await prisma.gig.findUnique({
       where: { id: req.params.gigId },
-      select: { id: true, workspaceId: true },
+      select: { id: true, workspaceId: true, isPersonal: true, createdById: true },
     });
     if (!gig) return res.status(404).json({ error: 'Gig not found' });
 
@@ -2551,6 +2603,9 @@ router.put('/:gigId/my-attendance', authenticate, apiLimiter, async (req, res) =
       where: { userId_workspaceId: { userId: req.user.id, workspaceId: gig.workspaceId } },
     });
     if (!membership) return res.status(403).json({ error: 'Not a workspace member' });
+    if (gig.isPersonal && gig.createdById !== req.user.id && membership.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not authorized to view this event' });
+    }
 
     // Find the user's BandMember in this workspace
     const bandMember = await prisma.bandMember.findFirst({

@@ -41,6 +41,11 @@ class NotificationService {
     this.responseListener = null;
     this.tokenRefreshListener = null;
     this.onNotificationTapped = null;
+    // In-flight register() call and the user it is registering for — see
+    // register(). Keeps repeated calls from stacking permission prompts,
+    // token fetches and POSTs.
+    this._registerPromise = null;
+    this._registerUserId = null;
   }
 
   /**
@@ -99,7 +104,45 @@ class NotificationService {
     }
   }
 
-  async register() {
+  /**
+   * Register this device for push under the signed-in user. Called once per
+   * successful sign-in (App.js, when the user id goes from null to a value) —
+   * never before auth, so the permission prompt doesn't appear over the Login
+   * screen and the token POST always carries a session.
+   *
+   * Guarded so calls can't stack: a call for the same user while one is in
+   * flight returns the in-flight promise. A call for a different user (sign
+   * out, then sign in as someone else before the first finished) is chained
+   * to run after it, so the token ends up bound to the current account.
+   *
+   * @param {string} [userId] - id of the signed-in user, used only for the guard.
+   */
+  register(userId = null) {
+    if (this._registerPromise) {
+      if (this._registerUserId === userId) return this._registerPromise;
+      const previous = this._registerPromise;
+      const chained = previous.catch(() => null).then(() => this._register());
+      return this._trackRegister(chained, userId);
+    }
+    return this._trackRegister(this._register(), userId);
+  }
+
+  _trackRegister(promise, userId) {
+    const tracked = promise.catch((err) => {
+      console.warn('[push] register failed:', err?.message);
+      return null;
+    }).finally(() => {
+      if (this._registerPromise === tracked) {
+        this._registerPromise = null;
+        this._registerUserId = null;
+      }
+    });
+    this._registerPromise = tracked;
+    this._registerUserId = userId;
+    return tracked;
+  }
+
+  async _register() {
     // Push tokens only work on physical devices with a native build (not Expo Go)
     if (!Device.isDevice) {
       return null;
@@ -132,9 +175,10 @@ class NotificationService {
       );
       this.expoPushToken = tokenData.data;
 
-      // Send token to server. Logged on failure so a 401 (running before auth
-      // is restored) or 5xx is visible — AuthContext's user-id useEffect retries
-      // when auth state lands.
+      // Send token to server. register() only runs once a user is signed in,
+      // so this carries a session. A failure (offline, 5xx) is logged and not
+      // retried until the next sign-in or cold start; a rotated device token
+      // is re-sent by the push-token listener below.
       await api.request('/push/expo-token', {
         method: 'POST',
         body: JSON.stringify({ token: this.expoPushToken, platform: Platform.OS }),
@@ -158,7 +202,7 @@ class NotificationService {
               });
             }
           } catch {
-            // Best-effort — register() will retry on next app launch
+            // Best-effort — register() runs again on the next sign-in / cold start
           }
         });
       }
@@ -182,12 +226,34 @@ class NotificationService {
     });
 
     // User tapped notification
-    this.responseListener = Notifications.addNotificationResponseReceivedListener(response => {
-      const data = response.notification.request.content.data;
+    const handleResponse = (response) => {
+      // The cold-start lookup below and the listener can both deliver the
+      // same tap — handle each notification once.
+      const id = response?.notification?.request?.identifier;
+      if (id && id === this._lastHandledResponseId) return;
+      this._lastHandledResponseId = id;
+      const data = response?.notification?.request?.content?.data;
       if (this.onNotificationTapped) {
         this.onNotificationTapped(data);
       }
-    });
+    };
+
+    this.responseListener = Notifications.addNotificationResponseReceivedListener(handleResponse);
+
+    // A tap that *launched* the app is emitted natively before this listener
+    // exists and is not replayed — it is only kept as the "last response".
+    // Without reading it, tapping a push with the app killed just opened the
+    // app. Cleared afterwards so a later JS reload doesn't replay it.
+    (async () => {
+      try {
+        const last = await Notifications.getLastNotificationResponseAsync();
+        if (!last) return;
+        await Notifications.clearLastNotificationResponseAsync?.();
+        handleResponse(last);
+      } catch {
+        // Best-effort
+      }
+    })();
   }
 
   /**
@@ -207,6 +273,25 @@ class NotificationService {
       // Best-effort cleanup
     }
     this.expoPushToken = null;
+  }
+
+  /**
+   * Remove every delivered BandChat notification from the tray and zero the
+   * badge. Called when the account leaves this device (logout, session
+   * expiry, account deletion) so the previous user's message previews don't
+   * linger on the lock screen.
+   */
+  async dismissAllDelivered() {
+    try {
+      await Notifications.dismissAllNotificationsAsync();
+    } catch {
+      // Best-effort
+    }
+    try {
+      await Notifications.setBadgeCountAsync(0);
+    } catch {
+      // Best-effort
+    }
   }
 
   cleanup() {
