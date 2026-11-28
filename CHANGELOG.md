@@ -2,6 +2,15 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.81] - 2026-11-28
+
+Verified by mobile lint and the web build; server tests not run (no test database) and the Vercel status call not exercised against the live API before release.
+
+### Fixed
+
+- **A band website no longer says "Active" before it exists (mobile + web).** Deploy, Sync and Upgrade Template marked the site `active` the moment they *triggered* the Vercel build, so tapping View Site right after a first deploy opened Vercel's `404 DEPLOYMENT_NOT_FOUND`. The site now stays `deploying` until Vercel reports the build finished: `GET /website/:workspaceId` and `/status` settle it to `active` or `error` via the new `getBuildStatus()` (`server/src/services/websiteDeployment.js`, `settleDeployStatus()` in `server/src/routes/website.js`). A build that never appears within 10 minutes falls back to whatever the project is serving. `websiteDeployedAt` holds the trigger time while a build is running.
+- **Website settings show a "Building…" state** with View Site and Sync Now disabled, poll every 5 seconds, and flip to Active with a "Your website is live" toast. Sync no longer needs a reload to reflect its state. `mobile/src/screens/settings/WebsiteSettingsScreen.js`, `client/src/components/channels/WebsiteTab.jsx`.
+
 ## [1.07.80] - 2026-11-26
 
 Fixes from the iOS/Android UI/UX and bug review (web, iOS, Android). Verified by lint, unit tests and builds; not exercised on a device before release.

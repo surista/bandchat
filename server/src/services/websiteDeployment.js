@@ -441,6 +441,60 @@ export async function createDeployment(projectId, repoName) {
   }
 }
 
+const IN_PROGRESS_STATES = new Set(['QUEUED', 'INITIALIZING', 'BUILDING']);
+// A triggered build that never shows up in Vercel (deploy hook dropped, the
+// direct-deployment call failed non-fatally) must not leave the workspace
+// "deploying" forever.
+const BUILD_APPEAR_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * Ask Vercel how the build triggered at `triggeredAt` is going.
+ *
+ * Triggering a build (deploy hook, direct deployment, or the git push that
+ * writeSiteConfig makes) returns long before Vercel finishes it, and until
+ * the first production deployment is READY the band's domain answers
+ * `404 DEPLOYMENT_NOT_FOUND`. So the workspace stays 'deploying' until this
+ * says otherwise.
+ *
+ * Returns 'deploying' | 'active' | 'error', or null when Vercel can't be
+ * reached (caller keeps the current status and asks again later).
+ */
+export async function getBuildStatus(projectId, triggeredAt) {
+  if (!VERCEL_TOKEN || !projectId) return null;
+
+  const params = new URLSearchParams({ projectId, target: 'production', limit: '10' });
+  if (VERCEL_TEAM_ID) params.set('teamId', VERCEL_TEAM_ID);
+
+  let deployments;
+  try {
+    const res = await fetch(`https://api.vercel.com/v6/deployments?${params}`, {
+      headers: vercelHeaders(),
+    });
+    if (!res.ok) return null;
+    ({ deployments } = await res.json());
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(deployments)) return null;
+
+  const stateOf = (d) => d.readyState || d.state;
+  const since = triggeredAt ? new Date(triggeredAt).getTime() - 5000 : 0; // clock-skew slack
+  const triggered = deployments.filter((d) => (d.created ?? d.createdAt ?? 0) >= since);
+
+  if (triggered.length === 0) {
+    // Nothing has appeared for this trigger yet. Keep waiting for a while,
+    // then fall back to whatever the project is actually serving.
+    if (Date.now() - since < BUILD_APPEAR_TIMEOUT_MS) return 'deploying';
+    return deployments.some((d) => stateOf(d) === 'READY') ? 'active' : 'error';
+  }
+
+  // One trigger can produce two builds (the config commit's git push and the
+  // deploy hook), so wait for all of them to settle.
+  if (triggered.some((d) => IN_PROGRESS_STATES.has(stateOf(d)))) return 'deploying';
+  if (triggered.some((d) => stateOf(d) === 'READY')) return 'active';
+  return 'error';
+}
+
 /**
  * Delete the Vercel project.
  */

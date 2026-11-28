@@ -106,6 +106,36 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
     loadBookingSettings();
   }, [workspaceId]);
 
+  // Deploy and Sync only start a build; the server reports 'deploying' until
+  // Vercel has finished it, and the site URL 404s until the first build is
+  // done. Poll so the card flips to Active (or the error banner) by itself.
+  // Only status fields are merged — websiteConfig keeps its identity, so
+  // neither the form nor the discard guard's baseline is touched.
+  const isBuilding = websiteData?.websiteStatus === 'deploying';
+  useEffect(() => {
+    if (!isBuilding) return undefined;
+    let cancelled = false;
+    const timer = setInterval(async () => {
+      try {
+        const s = await api.getWebsiteStatus(workspaceId);
+        if (cancelled || !s?.status || s.status === 'deploying') return;
+        setWebsiteData(prev => (prev ? {
+          ...prev,
+          websiteStatus: s.status,
+          websiteDeployedAt: s.deployedAt,
+          websiteUrl: s.url ?? prev.websiteUrl,
+        } : prev));
+        if (s.status === 'active') {
+          successNotification();
+          toast.success('Your website is live');
+        }
+      } catch {
+        // Transient — the next tick retries.
+      }
+    }, 5000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [isBuilding, workspaceId]);
+
   async function loadBookingSettings() {
     try {
       const data = await api.request(`/bookings/workspace/${workspaceId}/settings`);
@@ -293,7 +323,7 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
       await api.updateWebsiteConfig(workspaceId, getConfig());
       await api.deployWebsite(workspaceId);
       successNotification();
-      toast.success('Website deployed!');
+      toast.success('Building your website…');
       await loadWebsite();
     } catch (err) {
       Alert.alert('Error', err.message || 'Deployment failed');
@@ -305,7 +335,9 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
     try {
       await api.syncWebsite(workspaceId);
       successNotification();
-      toast.success('Website will rebuild shortly');
+      toast.success('Rebuilding your website…');
+      // Not loadWebsite(): that re-populates the form and would drop edits.
+      setWebsiteData(prev => (prev ? { ...prev, websiteStatus: 'deploying' } : prev));
     } catch (err) {
       Alert.alert('Error', err.message || 'Sync failed');
     } finally { setSyncing(false); }
@@ -331,7 +363,9 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
   // form from the server never counts as an edit.
   useDiscardChangesGuard(navigation, {
     active: !loading,
-    resetKey: websiteData,
+    // The config, not websiteData: status polling replaces websiteData while
+    // the user may be mid-edit, and must not re-capture the baseline.
+    resetKey: websiteData?.websiteConfig,
     values: [
       bandName, tagline, description, location, genre, founded, contactEmail,
       template, primaryColor, secondaryColor, logoUrl, heroImageUrl,
@@ -357,7 +391,10 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
     );
   }
 
-  const isDeployed = websiteData?.websiteEnabled && websiteData?.websiteStatus === 'active';
+  // Provisioned sites keep their status card while a build is running; the
+  // "Setting up" banner below is for the first deploy request itself.
+  const isRebuilding = !!websiteData?.websiteEnabled && isBuilding;
+  const isDeployed = websiteData?.websiteEnabled && (websiteData?.websiteStatus === 'active' || isRebuilding);
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bgPrimary }]} edges={['bottom']}>
@@ -366,21 +403,30 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
           {/* Status card */}
           {isDeployed && (
             <View style={[styles.card, { backgroundColor: colors.bgSecondary }]}>
-              <View style={styles.statusRow}>
-                <View style={styles.statusDot} />
-                <Text style={[styles.statusText, { color: '#22c55e' }]}>Active</Text>
-              </View>
-              <TouchableOpacity onPress={() => isSafeUrl(websiteData.websiteUrl) && Linking.openURL(websiteData.websiteUrl)}>
-                <Text style={[styles.urlText, { color: colors.primary }]}>{websiteData.websiteUrl}</Text>
+              {isRebuilding ? (
+                <View style={styles.statusRow} accessibilityLiveRegion="polite">
+                  <ActivityIndicator size="small" color="#eab308" style={{ marginRight: 8 }} />
+                  <Text style={[styles.statusText, { color: '#eab308' }]} maxFontSizeMultiplier={1.5}>Building…</Text>
+                </View>
+              ) : (
+                <View style={styles.statusRow}>
+                  <View style={styles.statusDot} />
+                  <Text style={[styles.statusText, { color: '#22c55e' }]} maxFontSizeMultiplier={1.5}>Active</Text>
+                </View>
+              )}
+              <TouchableOpacity disabled={isRebuilding} onPress={() => isSafeUrl(websiteData.websiteUrl) && Linking.openURL(websiteData.websiteUrl)}>
+                <Text style={[styles.urlText, { color: isRebuilding ? colors.textSecondary : colors.primary }]}>{websiteData.websiteUrl}</Text>
               </TouchableOpacity>
-              {websiteData.websiteDeployedAt && (
+              {isRebuilding ? (
+                <Text style={[styles.deployedAt, { color: colors.textSecondary }]}>This usually takes a minute or two. The link opens once the build has finished.</Text>
+              ) : websiteData.websiteDeployedAt && (
                 <Text style={[styles.deployedAt, { color: colors.textSecondary }]}>Last deployed: {new Date(websiteData.websiteDeployedAt).toLocaleString()}</Text>
               )}
               <View style={styles.actionRow}>
-                <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.primary }]} onPress={() => isSafeUrl(websiteData.websiteUrl) && Linking.openURL(websiteData.websiteUrl)} accessibilityLabel="View website">
+                <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.primary }, isRebuilding && { opacity: 0.5 }]} onPress={() => isSafeUrl(websiteData.websiteUrl) && Linking.openURL(websiteData.websiteUrl)} disabled={isRebuilding} accessibilityRole="button" accessibilityLabel="View website" accessibilityState={{ disabled: isRebuilding }}>
                   <Text style={[styles.actionBtnText, { color: colors.primaryText }]}>View Site</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.bgTertiary }]} onPress={handleSync} disabled={syncing} accessibilityLabel="Sync website">
+                <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.bgTertiary }, (syncing || isRebuilding) && { opacity: 0.5 }]} onPress={handleSync} disabled={syncing || isRebuilding} accessibilityRole="button" accessibilityLabel="Sync website" accessibilityState={{ disabled: syncing || isRebuilding }}>
                   <Text style={[styles.actionBtnText, { color: colors.textPrimary }]}>{syncing ? 'Syncing...' : 'Sync Now'}</Text>
                 </TouchableOpacity>
               </View>
@@ -397,7 +443,7 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
             </View>
           )}
 
-          {websiteData?.websiteStatus === 'deploying' && (
+          {isBuilding && !isRebuilding && (
             <View style={[styles.statusBanner, { backgroundColor: 'rgba(234,179,8,0.15)', borderColor: 'rgba(234,179,8,0.3)' }]}>
               <ActivityIndicator size="small" color="#eab308" />
               <Text style={{ color: '#eab308', fontSize: 14, marginLeft: 10 }}>Setting up your website...</Text>

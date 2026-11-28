@@ -35,12 +35,49 @@ import {
   upgradeTemplate,
   getTemplateVersion,
   getBandRepoTemplateVersion,
+  getBuildStatus,
 } from '../services/websiteDeployment.js';
 
 const router = express.Router();
 
 const MAX_STRING = 500;
 const MAX_LONG_STRING = 2000;
+
+/**
+ * Deploy / sync / upgrade only *trigger* a Vercel build, so they leave the
+ * workspace 'deploying' with `websiteDeployedAt` set to the trigger time.
+ * The two read endpoints call this to settle that into 'active' or 'error'
+ * once Vercel has actually finished — reporting 'active' at trigger time
+ * sent people to a URL that still answered 404 DEPLOYMENT_NOT_FOUND.
+ *
+ * Takes the workspace row (needs websiteStatus, websiteVercelId,
+ * websiteDeployedAt) and returns the fields that changed, or {}.
+ */
+async function settleDeployStatus(workspaceId, workspace) {
+  if (workspace.websiteStatus !== 'deploying' || !workspace.websiteVercelId) return {};
+
+  const status = await getBuildStatus(workspace.websiteVercelId, workspace.websiteDeployedAt);
+  if (!status || status === 'deploying') return {};
+
+  const data = { websiteStatus: status };
+  if (status === 'active') data.websiteDeployedAt = new Date();
+  try {
+    // Guarded on the trigger time so a build started in the meantime (which
+    // moved websiteDeployedAt forward) isn't marked finished by this one.
+    const { count } = await prisma.workspace.updateMany({
+      where: {
+        id: workspaceId,
+        websiteStatus: 'deploying',
+        websiteDeployedAt: workspace.websiteDeployedAt,
+      },
+      data,
+    });
+    return count ? data : {};
+  } catch (err) {
+    console.warn(`[website] status update failed for ${workspaceId}:`, err.message);
+    return {};
+  }
+}
 
 // GET /:workspaceId — get website config/status (any member)
 router.get('/:workspaceId', authenticate, isWorkspaceMember, async (req, res) => {
@@ -53,6 +90,7 @@ router.get('/:workspaceId', authenticate, isWorkspaceMember, async (req, res) =>
         websiteConfig: true,
         websiteDeployedAt: true,
         websiteStatus: true,
+        websiteVercelId: true,
       },
     });
 
@@ -60,7 +98,8 @@ router.get('/:workspaceId', authenticate, isWorkspaceMember, async (req, res) =>
       return res.status(404).json({ error: 'Workspace not found' });
     }
 
-    res.json(workspace);
+    const { websiteVercelId, ...publicFields } = workspace;
+    res.json({ ...publicFields, ...(await settleDeployStatus(req.params.workspaceId, workspace)) });
   } catch (error) {
     console.error('Get website config error:', error);
     res.status(500).json({ error: 'Failed to get website config' });
@@ -145,10 +184,12 @@ router.post('/:workspaceId/deploy', authenticate, isWorkspaceAdmin, deployLimite
       || workspaceId.slice(0, 8);
     const bandSlug = rawSlug.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 
-    // Mark as deploying
+    // Mark as deploying. The trigger time doubles as the marker
+    // settleDeployStatus() uses to find the builds this request starts.
+    const triggeredAt = new Date();
     await prisma.workspace.update({
       where: { id: workspaceId },
-      data: { websiteStatus: 'deploying' },
+      data: { websiteStatus: 'deploying', websiteDeployedAt: triggeredAt },
     });
 
     try {
@@ -228,8 +269,10 @@ router.post('/:workspaceId/deploy', authenticate, isWorkspaceAdmin, deployLimite
           websiteRepoName: repoName,
           websiteVercelId: vercelProjectId,
           websiteDeployHook: deployHookUrl,
-          websiteDeployedAt: new Date(),
-          websiteStatus: 'active',
+          // Still building on Vercel — settleDeployStatus() flips this to
+          // 'active' once the deployment is READY.
+          websiteDeployedAt: triggeredAt,
+          websiteStatus: 'deploying',
         },
         select: {
           websiteEnabled: true,
@@ -297,6 +340,7 @@ router.post('/:workspaceId/upgrade-template', authenticate, isWorkspaceAdmin, de
       return res.status(400).json({ error: 'Website not deployed — nothing to upgrade' });
     }
 
+    const triggeredAt = new Date();
     const summary = await upgradeTemplate(workspace.websiteRepoName);
 
     // Trigger a rebuild so the band's site picks up the new template source.
@@ -311,10 +355,10 @@ router.post('/:workspaceId/upgrade-template', authenticate, isWorkspaceAdmin, de
     }
 
     // Mark the site as deploying — Vercel build will finish async. UI shows
-    // a "rebuilding" state until next status check or refresh.
+    // a "rebuilding" state until settleDeployStatus() sees it finish.
     await prisma.workspace.update({
       where: { id: req.params.workspaceId },
-      data: { websiteStatus: 'active', websiteDeployedAt: new Date() },
+      data: { websiteStatus: 'deploying', websiteDeployedAt: triggeredAt },
     }).catch(() => {});
 
     res.json({ message: 'Template upgraded — site rebuilding', ...summary });
@@ -349,6 +393,8 @@ router.post('/:workspaceId/sync', authenticate, isWorkspaceAdmin, async (req, re
       return res.status(400).json({ error: 'Website not deployed' });
     }
 
+    const triggeredAt = new Date();
+
     // Push latest config to the band's GitHub repo so the rebuild picks it up.
     // Non-fatal if it fails — the rebuild will still happen with whatever's in
     // the repo, which is no worse than the old behavior.
@@ -372,22 +418,21 @@ router.post('/:workspaceId/sync', authenticate, isWorkspaceAdmin, async (req, re
       return res.status(400).json({ error: 'No deploy hook or project configured' });
     }
 
-    // Optimistically clear the stuck 'error' state so the BandChat UI shows
-    // the site as healthy after a successful sync trigger. Vercel does the
-    // actual build async — if it fails, the user will notice on the site
-    // itself and can retry. Previously this field never updated on sync, so
+    // Vercel does the actual build async, so the site is 'deploying' until
+    // settleDeployStatus() sees the build finish (or fail). This also clears
+    // a stuck 'error' state — previously that field never updated on sync, so
     // a workspace that errored once would forever show the red banner even
     // though Sync was happily rebuilding the site behind the scenes.
     if (triggered) {
       await prisma.workspace.update({
         where: { id: req.params.workspaceId },
-        data: { websiteStatus: 'active', websiteDeployedAt: new Date() },
+        data: { websiteStatus: 'deploying', websiteDeployedAt: triggeredAt },
       }).catch((err) => {
         console.warn(`[website-sync] status update failed for ${req.params.workspaceId}:`, err.message);
       });
     }
 
-    res.json({ message: 'Sync triggered', status: 'active' });
+    res.json({ message: 'Sync triggered', status: 'deploying' });
   } catch (error) {
     console.error('Website sync error:', error);
     res.status(500).json({ error: 'Sync failed' });
@@ -459,6 +504,7 @@ router.get('/:workspaceId/status', authenticate, isWorkspaceMember, async (req, 
         websiteStatus: true,
         websiteDeployedAt: true,
         websiteUrl: true,
+        websiteVercelId: true,
       },
     });
 
@@ -466,9 +512,11 @@ router.get('/:workspaceId/status', authenticate, isWorkspaceMember, async (req, 
       return res.status(404).json({ error: 'Workspace not found' });
     }
 
+    const settled = await settleDeployStatus(req.params.workspaceId, workspace);
+
     res.json({
-      status: workspace.websiteStatus,
-      deployedAt: workspace.websiteDeployedAt,
+      status: settled.websiteStatus ?? workspace.websiteStatus,
+      deployedAt: settled.websiteDeployedAt ?? workspace.websiteDeployedAt,
       url: workspace.websiteUrl,
     });
   } catch (error) {

@@ -137,6 +137,32 @@ export default function WebsiteTab({ workspace }) {
     loadWebsite();
   }, [workspace?.id]);
 
+  // Deploy and Sync only start a build; the server reports 'deploying' until
+  // Vercel has finished it, and the site URL 404s until the first build is
+  // done. Poll so the card flips to Active (or the error banner) by itself.
+  // Only status fields are merged, so the form is never re-populated.
+  const isBuilding = websiteData?.websiteStatus === 'deploying';
+  useEffect(() => {
+    if (!isBuilding || !workspace?.id) return undefined;
+    let cancelled = false;
+    const timer = setInterval(async () => {
+      try {
+        const s = await api.getWebsiteStatus(workspace.id);
+        if (cancelled || !s?.status || s.status === 'deploying') return;
+        setWebsiteData(prev => (prev ? {
+          ...prev,
+          websiteStatus: s.status,
+          websiteDeployedAt: s.deployedAt,
+          websiteUrl: s.url ?? prev.websiteUrl,
+        } : prev));
+        if (s.status === 'active') toast.success('Your website is live');
+      } catch {
+        // Transient — the next tick retries.
+      }
+    }, 5000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [isBuilding, workspace?.id]);
+
   // Pull template version info once the website is loaded — needs the repo
   // to exist for the band-side lookup. Best-effort: silently leave both
   // null on failure, the upgrade UI then doesn't appear.
@@ -416,7 +442,9 @@ export default function WebsiteTab({ workspace }) {
         setConfigDirty(false);
       }
       await api.syncWebsite(workspace.id);
-      toast.success('Sync triggered — site will rebuild shortly');
+      toast.success('Sync triggered — site is rebuilding');
+      // Not loadWebsite(): that re-populates the form.
+      setWebsiteData(prev => (prev ? { ...prev, websiteStatus: 'deploying' } : prev));
     } catch (err) {
       toast.error(err.message || 'Sync failed');
     } finally {
@@ -447,8 +475,11 @@ export default function WebsiteTab({ workspace }) {
     );
   }
 
-  const isDeployed = websiteData?.websiteEnabled && websiteData?.websiteStatus === 'active';
-  const isDeployingStatus = websiteData?.websiteStatus === 'deploying';
+  // Provisioned sites keep their status card while a build is running; the
+  // "Setting up" banner is for the first deploy request itself.
+  const isRebuilding = !!websiteData?.websiteEnabled && isBuilding;
+  const isDeployed = websiteData?.websiteEnabled && (websiteData?.websiteStatus === 'active' || isRebuilding);
+  const isDeployingStatus = isBuilding && !isRebuilding;
   // "Errored but already provisioned" — a deploy got far enough to create
   // Vercel infrastructure (so websiteEnabled stuck at true + we usually have
   // a websiteUrl) but the final step failed. The server's /sync endpoint
@@ -464,19 +495,37 @@ export default function WebsiteTab({ workspace }) {
         {renderDeploySuccessModal()}
         {/* Status card */}
         <div className="bg-[var(--color-modal-card)] rounded-lg p-5 border border-[var(--color-modal-border)]">
-          <div className="flex items-center gap-3 mb-3">
-            <span className="w-3 h-3 rounded-full bg-green-500 animate-pulse" />
-            <span className="text-sm font-semibold text-green-400">Active</span>
-          </div>
-          <a
-            href={websiteData.websiteUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[var(--color-primary)] hover:underline text-lg font-medium break-all"
-          >
-            {websiteData.websiteUrl}
-          </a>
-          {websiteData.websiteDeployedAt && (
+          {isRebuilding ? (
+            <div className="flex items-center gap-3 mb-3" role="status" aria-live="polite">
+              <span className="animate-spin w-4 h-4 border-2 border-yellow-400 border-t-transparent rounded-full" />
+              <span className="text-sm font-semibold text-yellow-300">Building…</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 mb-3">
+              <span className="w-3 h-3 rounded-full bg-green-500 animate-pulse" />
+              <span className="text-sm font-semibold text-green-400">Active</span>
+            </div>
+          )}
+          {isRebuilding ? (
+            <span className="text-[var(--color-text-muted)] text-lg font-medium break-all">
+              {websiteData.websiteUrl}
+            </span>
+          ) : (
+            <a
+              href={websiteData.websiteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[var(--color-primary)] hover:underline text-lg font-medium break-all"
+            >
+              {websiteData.websiteUrl}
+            </a>
+          )}
+          {isRebuilding && (
+            <p className="text-xs text-[var(--color-text-muted)] mt-2">
+              This usually takes a minute or two. The link opens once the build has finished.
+            </p>
+          )}
+          {!isRebuilding && websiteData.websiteDeployedAt && (
             <p className="text-xs text-[var(--color-text-muted)] mt-2">
               Last deployed: {new Date(websiteData.websiteDeployedAt).toLocaleString()}
             </p>
@@ -520,18 +569,27 @@ export default function WebsiteTab({ workspace }) {
 
         {/* Actions */}
         <div className="flex flex-wrap gap-3">
-          <a
-            href={websiteData.websiteUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn bg-[var(--color-primary)] hover:opacity-90 text-white min-h-[44px] px-4"
-          >
-            View Site
-          </a>
+          {isRebuilding ? (
+            <button
+              disabled
+              className="btn bg-[var(--color-primary)] text-white min-h-[44px] px-4 opacity-50 cursor-not-allowed"
+            >
+              View Site
+            </button>
+          ) : (
+            <a
+              href={websiteData.websiteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn bg-[var(--color-primary)] hover:opacity-90 text-white min-h-[44px] px-4"
+            >
+              View Site
+            </a>
+          )}
           <button
             onClick={handleSync}
-            disabled={syncing}
-            className="btn btn-secondary min-h-[44px] px-4"
+            disabled={syncing || isRebuilding}
+            className="btn btn-secondary min-h-[44px] px-4 disabled:opacity-50"
           >
             {syncing ? 'Syncing...' : 'Sync Now'}
           </button>
@@ -716,7 +774,7 @@ export default function WebsiteTab({ workspace }) {
           <div className="text-5xl mb-4">🎉</div>
           <h3 className="text-xl font-bold text-[var(--color-text-primary)] mb-2">Website Deployed!</h3>
           <p className="text-[var(--color-text-muted)] mb-4">
-            Your site is being built and will be live in 2-3 minutes at:
+            Your site is being built and will be live in a minute or two at:
           </p>
           <a
             href={deploySuccessUrl}
