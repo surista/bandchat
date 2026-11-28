@@ -29,6 +29,9 @@ import getInitial from '../../utils/getInitial';
 import api from '../../services/api';
 import { useLayout } from '../../hooks/useLayout';
 import useModalDiscardGuard from '../../hooks/useModalDiscardGuard';
+import { MIN_TOUCH_TARGET } from '../../utils/touchTarget';
+import { selectionFeedback } from '../../utils/haptics';
+import OptionalDateField from '../../components/OptionalDateField';
 
 const INSTRUMENT_OPTIONS = [
   'Guitar', 'Bass', 'Drums', 'Vocals', 'Keys',
@@ -58,6 +61,19 @@ function getInstruments(member) {
     return latest.instruments || [];
   }
   return [];
+}
+
+// Stint dates are date-only values stored at UTC midnight. Go through the
+// yyyy-MM-dd part in both directions so a local-timezone Date never shifts
+// the day.
+function stintDateToLocal(iso) {
+  if (!iso) return null;
+  const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number);
+  return y && m && d ? new Date(y, m - 1, d) : null;
+}
+
+function localToStintDate(date) {
+  return date ? format(date, 'yyyy-MM-dd') : null;
 }
 
 function getDateRange(member) {
@@ -102,7 +118,17 @@ export default function BandMembersScreen({ navigation, route }) {
   const [isGuest, setIsGuest] = useState(false);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
-  const requestCloseForm = useModalDiscardGuard(showModal, [name, selectedInstruments, isGuest, notes], () => setShowModal(false));
+  // Link to a workspace user account (same field as the web form): a linked
+  // member opens that user's profile and badges when tapped.
+  const [workspaceMembers, setWorkspaceMembers] = useState([]);
+  const [linkedUserId, setLinkedUserId] = useState(null);
+  const [showLinkPicker, setShowLinkPicker] = useState(false);
+  // The server stores instruments as dated "stints". This form edits the
+  // latest one (instruments + From/To); earlier stints are sent back
+  // untouched, because the API replaces the whole list on save.
+  const [stintStart, setStintStart] = useState(null);
+  const [stintEnd, setStintEnd] = useState(null);
+  const requestCloseForm = useModalDiscardGuard(showModal, [name, selectedInstruments, isGuest, notes, linkedUserId, stintStart, stintEnd], () => setShowModal(false));
 
   // Action sheet
   const [selectedMember, setSelectedMember] = useState(null);
@@ -164,6 +190,11 @@ export default function BandMembersScreen({ navigation, route }) {
     api.getWorkspace(workspaceId).then(ws => {
       const membership = ws.members?.find(m => m.userId === user?.id);
       setIsAdmin(membership?.role === 'ADMIN');
+      setWorkspaceMembers(
+        (ws.members || [])
+          .filter(m => m.user?.id)
+          .sort((a, b) => (a.user.displayName || '').localeCompare(b.user.displayName || ''))
+      );
     }).catch(() => {});
   }, [workspaceId, user?.id]);
 
@@ -185,6 +216,10 @@ export default function BandMembersScreen({ navigation, route }) {
     setSelectedInstruments([]);
     setIsGuest(false);
     setNotes('');
+    setLinkedUserId(null);
+    setShowLinkPicker(false);
+    setStintStart(null);
+    setStintEnd(null);
     setShowModal(true);
   }, []);
 
@@ -194,6 +229,11 @@ export default function BandMembersScreen({ navigation, route }) {
     setSelectedInstruments(getInstruments(member));
     setIsGuest(member.isGuest || false);
     setNotes(member.notes || '');
+    setLinkedUserId(member.linkedUserId || null);
+    setShowLinkPicker(false);
+    const latest = member.stints?.length ? member.stints[member.stints.length - 1] : null;
+    setStintStart(stintDateToLocal(latest?.startDate));
+    setStintEnd(stintDateToLocal(latest?.endDate));
     setShowModal(true);
     setShowActions(false);
     setSelectedMember(null);
@@ -211,13 +251,44 @@ export default function BandMembersScreen({ navigation, route }) {
       Alert.alert('Required', 'Name is required');
       return;
     }
+    let stints;
+    if (isGuest) {
+      // Same as web: a guest's instruments are optional and undated.
+      stints = selectedInstruments.length > 0
+        ? [{ instruments: selectedInstruments, startDate: localToStintDate(stintStart || new Date()), endDate: null }]
+        : [];
+    } else {
+      if (selectedInstruments.length === 0) {
+        Alert.alert('Required', 'Select at least one instrument');
+        return;
+      }
+      if (!stintStart) {
+        Alert.alert('Required', 'Add the date this member started');
+        return;
+      }
+      if (stintEnd && stintEnd < stintStart) {
+        Alert.alert('Check the dates', 'The end date is before the start date');
+        return;
+      }
+      const earlier = (editingMember?.stints || []).slice(0, -1).map(st => ({
+        instruments: st.instruments || (st.instrument ? [st.instrument] : []),
+        startDate: String(st.startDate).slice(0, 10),
+        endDate: st.endDate ? String(st.endDate).slice(0, 10) : null,
+      }));
+      stints = [...earlier, {
+        instruments: selectedInstruments,
+        startDate: localToStintDate(stintStart),
+        endDate: localToStintDate(stintEnd),
+      }];
+    }
     setSaving(true);
     try {
       const data = {
         name: trimmed,
-        instruments: selectedInstruments,
+        stints,
         isGuest,
         notes: notes.trim() || null,
+        linkedUserId: linkedUserId || null,
       };
       if (editingMember) {
         await api.updateBandMember(editingMember.id, data);
@@ -231,7 +302,7 @@ export default function BandMembersScreen({ navigation, route }) {
     } finally {
       setSaving(false);
     }
-  }, [name, selectedInstruments, isGuest, notes, editingMember, workspaceId, loadMembers]);
+  }, [name, selectedInstruments, isGuest, notes, linkedUserId, stintStart, stintEnd, editingMember, workspaceId, loadMembers]);
 
   const handleDelete = useCallback(() => {
     if (!selectedMember) return;
@@ -446,9 +517,60 @@ export default function BandMembersScreen({ navigation, route }) {
                 accessibilityLabel="Member name"
               />
 
-              <Text style={[styles.modalLabel, { color: colors.textSecondary }]}>Instruments</Text>
+              {workspaceMembers.length > 0 && (() => {
+                const linked = workspaceMembers.find(m => m.user.id === linkedUserId);
+                const linkedLabel = linked ? (linked.user.displayName || linked.user.email) : 'No linked account';
+                const options = [{ id: null, title: 'No linked account' }, ...workspaceMembers.map(m => ({
+                  id: m.user.id,
+                  title: m.user.displayName || m.user.email,
+                  subtitle: m.user.displayName ? m.user.email : null,
+                }))];
+                return (
+                  <>
+                    <Text style={[styles.modalLabel, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>Link to User Account</Text>
+                    <View style={[styles.linkBox, { backgroundColor: colors.bgTertiary, borderColor: colors.border }]}>
+                      <PressableRow
+                        style={styles.linkRow}
+                        onPress={() => { selectionFeedback(); setShowLinkPicker(prev => !prev); }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Link to user account, ${linkedLabel}`}
+                        accessibilityState={{ expanded: showLinkPicker }}
+                      >
+                        <Text style={[styles.linkRowText, { color: linked ? colors.textPrimary : colors.textSecondary }]} numberOfLines={1} maxFontSizeMultiplier={1.5}>{linkedLabel}</Text>
+                        <Ionicons name={showLinkPicker ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSecondary} />
+                      </PressableRow>
+                      {showLinkPicker && options.map(opt => {
+                        const selected = (opt.id || null) === (linkedUserId || null);
+                        return (
+                          <PressableRow
+                            key={opt.id || 'none'}
+                            style={[styles.linkRow, styles.linkOption, { borderTopColor: colors.border }]}
+                            onPress={() => { selectionFeedback(); setLinkedUserId(opt.id); setShowLinkPicker(false); }}
+                            accessibilityRole="radio"
+                            accessibilityLabel={opt.subtitle ? `${opt.title}, ${opt.subtitle}` : opt.title}
+                            accessibilityState={{ selected }}
+                          >
+                            <View style={{ flex: 1 }}>
+                              <Text style={[styles.linkRowText, { color: colors.textPrimary }]} numberOfLines={1} maxFontSizeMultiplier={1.5}>{opt.title}</Text>
+                              {opt.subtitle ? <Text style={[styles.linkRowSub, { color: colors.textSecondary }]} numberOfLines={1} maxFontSizeMultiplier={1.5}>{opt.subtitle}</Text> : null}
+                            </View>
+                            {selected && <Ionicons name="checkmark" size={20} color={colors.primary} />}
+                          </PressableRow>
+                        );
+                      })}
+                    </View>
+                    <Text style={[styles.linkHint, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
+                      Link to a workspace member to show their profile and badges when tapped.
+                    </Text>
+                  </>
+                );
+              })()}
+
+              <Text style={[styles.modalLabel, { color: colors.textSecondary }]}>{isGuest ? 'Instruments' : 'Instruments *'}</Text>
               <View style={styles.instrumentPicker}>
-                {INSTRUMENT_OPTIONS.map(inst => {
+                {/* Web offers instruments this list doesn't (Lead Guitar, Piano…):
+                    keep any the member already has visible and deselectable. */}
+                {[...INSTRUMENT_OPTIONS, ...selectedInstruments.filter(i => !INSTRUMENT_OPTIONS.includes(i))].map(inst => {
                   const active = selectedInstruments.includes(inst);
                   const instColor = INSTRUMENT_COLORS[inst] || '#6b7280';
                   return (
@@ -468,6 +590,26 @@ export default function BandMembersScreen({ navigation, route }) {
                   );
                 })}
               </View>
+
+              {!isGuest && (
+                <>
+                  <View style={styles.stintDates}>
+                    <View style={styles.stintDateCol}>
+                      <Text style={[styles.modalLabel, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>From *</Text>
+                      <OptionalDateField value={stintStart} onChange={setStintStart} label="Start date" />
+                    </View>
+                    <View style={styles.stintDateCol}>
+                      <Text style={[styles.modalLabel, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>To (empty = present)</Text>
+                      <OptionalDateField value={stintEnd} onChange={setStintEnd} label="End date" />
+                    </View>
+                  </View>
+                  {editingMember?.stints?.length > 1 && (
+                    <Text style={[styles.linkHint, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
+                      This edits the most recent of {editingMember.stints.length} stints. Earlier ones are kept; manage them in the web app.
+                    </Text>
+                  )}
+                </>
+              )}
 
               <PressableRow
                 style={styles.checkboxRow}
@@ -504,9 +646,9 @@ export default function BandMembersScreen({ navigation, route }) {
                 <Text style={[styles.modalButtonText, { color: colors.textPrimary }]}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modalButton, { backgroundColor: colors.primary }]}
+                style={[styles.modalButton, { backgroundColor: colors.primary }, (!name.trim() || (!isGuest && (selectedInstruments.length === 0 || !stintStart))) && { opacity: 0.5 }]}
                 onPress={handleSave}
-                disabled={saving || !name.trim()}
+                disabled={saving || !name.trim() || (!isGuest && (selectedInstruments.length === 0 || !stintStart))}
                 accessibilityRole="button"
                 accessibilityLabel={editingMember ? 'Save member' : 'Add member'}
               >
@@ -604,6 +746,14 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   notesInput: { height: 80, textAlignVertical: 'top' },
+  linkBox: { borderWidth: 1, borderRadius: 8, overflow: 'hidden' },
+  linkRow: { flexDirection: 'row', alignItems: 'center', minHeight: MIN_TOUCH_TARGET, paddingHorizontal: 14, paddingVertical: 8, gap: 8 },
+  linkOption: { borderTopWidth: StyleSheet.hairlineWidth },
+  linkRowText: { flex: 1, fontSize: 16 },
+  linkRowSub: { fontSize: 13, marginTop: 2 },
+  stintDates: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, marginBottom: 12 },
+  stintDateCol: { flexGrow: 1, minWidth: 130 },
+  linkHint: { fontSize: 12, marginTop: 6, marginBottom: 16 },
   instrumentPicker: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 16 },
   instrumentChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14 },
   instrumentChipText: { fontSize: 13, fontWeight: '600' },

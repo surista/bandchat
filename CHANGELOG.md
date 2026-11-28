@@ -2,6 +2,18 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.82] - 2026-11-28
+
+Mobile only. Verified by lint and the mobile unit tests; not exercised on a device before release.
+
+### Added
+
+- **Link a band member to a user account from mobile.** The Add/Edit Member form has the same "Link to User Account" field as web: an expandable list of workspace members (name + email) with "No linked account". A linked member opens that user's profile and badges when tapped. `mobile/src/screens/band/BandMembersScreen.js`.
+
+### Fixed
+
+- **Adding a band member on mobile works for non-guests, and instrument edits save.** The form sent a bare `instruments` list, but the server only reads dated `stints` — so creating a non-guest member was rejected ("At least one instrument stint is required") and editing instruments silently changed nothing. The form now sends stints and has From / To date fields. It edits the most recent stint and sends earlier ones back unchanged (the API replaces the whole list); guests stay undated, as on web. Instruments that only web offers (Lead Guitar, Piano…) show as chips when a member already has them.
+
 ## [1.07.81] - 2026-11-28
 
 Verified by mobile lint and the web build; server tests not run (no test database) and the Vercel status call not exercised against the live API before release.
