@@ -12,7 +12,7 @@ import Skeleton from '../common/Skeleton';
 import useSwipeGesture from '../../hooks/useSwipeGesture';
 import { handleDownload } from '../../utils/download';
 import { formatFileSize } from '../../utils/format';
-import { MAX_IMAGE_SIZE, MAX_AUDIO_SIZE, isImageFile, isAudioFile } from '../../utils/fileValidation';
+import { MAX_IMAGE_SIZE, MAX_AUDIO_SIZE, isImageFile, isAudioFile, getPastedImages } from '../../utils/fileValidation';
 import MemberProfile from '../common/MemberProfile';
 import ConfirmDialog from '../common/ConfirmDialog';
 import { useToast } from '../../context/ToastContext';
@@ -409,6 +409,43 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
     }
 
     e.target.value = '';
+  };
+
+  // Paste an image (screenshot, copied picture) straight into the reply box.
+  const handlePaste = (e) => {
+    const imageFiles = getPastedImages(e);
+    if (imageFiles.length === 0) return;
+    e.preventDefault();
+    setFileError('');
+
+    const room = Math.max(0, 5 - selectedFiles.length);
+    const accepted = [];
+    for (const file of imageFiles) {
+      if (file.size > MAX_IMAGE_SIZE) {
+        setFileError(`Pasted image exceeds ${MAX_IMAGE_SIZE / (1024 * 1024)}MB limit`);
+        continue;
+      }
+      if (accepted.length >= room) {
+        setFileError('Maximum 5 files per message');
+        break;
+      }
+      accepted.push(file);
+    }
+    if (accepted.length === 0) return;
+
+    setSelectedFiles(prev => [...prev, ...accepted]);
+    accepted.forEach(file => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        setPreviews(prev => [...prev, {
+          name: file.name || `pasted-image-${Date.now()}.png`,
+          url: e.target.result,
+          size: file.size,
+          type: 'image'
+        }]);
+      };
+      reader.readAsDataURL(file);
+    });
   };
 
   const removeFile = (index) => {
@@ -899,6 +936,7 @@ function ThreadView({ message, channelId, workspaceId, onClose, onThreadRead, me
           <textarea
             ref={replyTextareaRef}
             value={content}
+            onPaste={handlePaste}
             onChange={(e) => { setContent(e.target.value); contentRef.current = e.target.value; }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {

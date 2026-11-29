@@ -16,6 +16,29 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.83',
+    date: '2026-11-28',
+    items: [
+      { kind: 'added', text: 'Paste images into a message: on the web paste straight into a channel or thread, on mobile tap the attach button and choose Paste Image.' },
+      { kind: 'fixed', text: 'Mobile: if Face ID or fingerprint unlock fails, you can unlock with your phone passcode instead of having to sign out.' },
+    ],
+  },
+  {
+    version: '1.07.82',
+    date: '2026-11-28',
+    items: [
+      { kind: 'added', text: 'Mobile: admins can link a band member to their BandChat account, and set when they joined and left the band.' },
+      { kind: 'fixed', text: 'Mobile: instruments are saved when adding or editing a band member.' },
+    ],
+  },
+  {
+    version: '1.07.81',
+    date: '2026-11-28',
+    items: [
+      { kind: 'fixed', text: 'A band website shows "Building…" until it is actually live, instead of saying Active too early.' },
+    ],
+  },
+  {
     version: '1.07.80',
     date: '2026-11-26',
     items: [

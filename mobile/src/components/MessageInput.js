@@ -4,6 +4,8 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { prepareImageForUpload, prepareImagesForUpload } from '../utils/prepareImageUpload';
 import * as DocumentPicker from 'expo-document-picker';
+import * as Clipboard from 'expo-clipboard';
+import { File, Paths } from 'expo-file-system/next';
 import { Audio } from 'expo-av';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
@@ -51,6 +53,7 @@ export default function MessageInput({ onSend, onSendVoice, onTyping, editingMes
   // Toolbar state
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showAttachSheet, setShowAttachSheet] = useState(false);
+  const [clipboardHasImage, setClipboardHasImage] = useState(false);
 
   // Voice recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -482,9 +485,49 @@ export default function MessageInput({ onSend, onSendVoice, onTyping, editingMes
     }
   }, [attachments.length]);
 
-  const showAttachOptions = useCallback(() => {
+  // The text field's own Paste menu only handles text, so a copied image is
+  // offered as an attach option instead. The check must finish before the
+  // sheet opens: iOS builds the native sheet from the actions it has then.
+  const showAttachOptions = useCallback(async () => {
+    let hasImage = false;
+    try {
+      hasImage = await Clipboard.hasImageAsync();
+    } catch {
+      hasImage = false;
+    }
+    setClipboardHasImage(hasImage);
     setShowAttachSheet(true);
   }, []);
+
+  const pasteImage = useCallback(async () => {
+    if (attachments.length >= 5) {
+      Alert.alert('Limit reached', 'Maximum 5 files per message');
+      return;
+    }
+    try {
+      const image = await Clipboard.getImageAsync({ format: 'jpeg', jpegQuality: 0.9 });
+      const base64 = image?.data?.split(',')[1];
+      if (!base64) {
+        toast.error('No image to paste');
+        return;
+      }
+      const filename = `pasted-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.jpg`;
+      const file = new File(Paths.cache, filename);
+      file.write(base64, { encoding: 'base64' });
+      setAttachments(prev => [...prev, {
+        uri: file.uri,
+        filename,
+        mimeType: 'image/jpeg',
+        width: image.size?.width,
+        height: image.size?.height,
+        isVideo: false,
+      }].slice(0, 5));
+      selectionFeedback();
+    } catch (err) {
+      console.error('Paste image error:', err);
+      toast.error('Could not paste the image');
+    }
+  }, [attachments.length, toast]);
 
   const removeAttachment = useCallback((index) => {
     setAttachments(prev => prev.filter((_, i) => i !== index));
@@ -987,6 +1030,7 @@ export default function MessageInput({ onSend, onSendVoice, onTyping, editingMes
         visible={showAttachSheet}
         title="Attach"
         actions={[
+          ...(clipboardHasImage ? [{ label: 'Paste Image', onPress: () => { setShowAttachSheet(false); pasteImage(); } }] : []),
           { label: 'Take Photo', onPress: () => { setShowAttachSheet(false); takePhoto(); } },
           { label: 'Photo Library', onPress: () => { setShowAttachSheet(false); pickMedia(); } },
           { label: 'Audio File (MP3, etc.)', onPress: () => { setShowAttachSheet(false); pickAudio(); } },

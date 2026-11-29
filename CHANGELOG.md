@@ -2,6 +2,19 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.83] - 2026-11-30
+
+Verified by the web build and mobile lint; not exercised on a device before release.
+
+### Added
+
+- **Paste images into a message (web + mobile).** Web: the thread reply box now accepts pasted images like the channel composer already did, and both enforce the 5-file limit. A copy from Word/Excel (plain text plus a rich-text flavour) pastes as text rather than as the picture those apps also put on the clipboard — shared `getPastedImages()` in `client/src/utils/fileValidation.js`. Mobile: the attach sheet offers **Paste Image** when the clipboard holds one (`expo-clipboard`, written to the cache as JPEG); React Native's text field cannot take an image paste directly. `client/src/components/messages/MessageInput.jsx`, `client/src/components/threads/ThreadView.jsx`, `mobile/src/components/MessageInput.js`.
+
+### Fixed
+
+- **The biometric lock offers the device passcode when Face ID / fingerprint fails.** `disableDeviceFallback` was on, so the only way past a failed scan was "Use Password" — which signs out. The system prompt now falls back to the phone's passcode / PIN / pattern, and the sign-out button is relabelled "Sign In with Password". `mobile/src/screens/auth/BiometricLockScreen.js`.
+- **What's New was missing 1.07.81 and 1.07.82.** Both entries added to the web and mobile release notes.
+
 ## [1.07.82] - 2026-11-28
 
 Mobile only. Verified by lint and the mobile unit tests; not exercised on a device before release.

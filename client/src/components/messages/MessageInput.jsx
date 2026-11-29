@@ -7,7 +7,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { hapticLight } from '../../services/haptic';
 import { formatFileSize } from '../../utils/format';
-import { MAX_IMAGE_SIZE, MAX_AUDIO_SIZE, MAX_VIDEO_SIZE, MAX_DOCUMENT_SIZE, ALLOWED_IMAGE_TYPES, ALLOWED_AUDIO_TYPES, ALLOWED_VIDEO_TYPES, isImageFile, isAudioFile, isVideoFile, isDocumentFile } from '../../utils/fileValidation';
+import { MAX_IMAGE_SIZE, MAX_AUDIO_SIZE, MAX_VIDEO_SIZE, MAX_DOCUMENT_SIZE, ALLOWED_IMAGE_TYPES, ALLOWED_AUDIO_TYPES, ALLOWED_VIDEO_TYPES, isImageFile, isAudioFile, isVideoFile, isDocumentFile, getPastedImages } from '../../utils/fileValidation';
 import { containsGroupMention } from '../../utils/parseMentions';
 import ConfirmDialog from '../common/ConfirmDialog';
 import ReactionPicker from './ReactionPicker';
@@ -483,40 +483,39 @@ function MessageInput({ channelName, onSend, onTyping, members = [], disabled = 
 
   // Handle paste event for images
   const handlePaste = (e) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
+    const imageFiles = getPastedImages(e);
+    if (imageFiles.length === 0) return;
+    e.preventDefault();
+    setError('');
 
-    const imageFiles = [];
-    for (const item of items) {
-      if (item.type.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) {
-          if (file.size > MAX_IMAGE_SIZE) {
-            setError(`Pasted image exceeds ${MAX_IMAGE_SIZE / (1024 * 1024)}MB limit`);
-            continue;
-          }
-          imageFiles.push(file);
-        }
+    const room = Math.max(0, 5 - selectedFiles.length);
+    const accepted = [];
+    for (const file of imageFiles) {
+      if (file.size > MAX_IMAGE_SIZE) {
+        setError(`Pasted image exceeds ${MAX_IMAGE_SIZE / (1024 * 1024)}MB limit`);
+        continue;
       }
+      if (accepted.length >= room) {
+        setError('Maximum 5 files per message');
+        break;
+      }
+      accepted.push(file);
     }
+    if (accepted.length === 0) return;
 
-    if (imageFiles.length > 0) {
-      e.preventDefault();
-      setSelectedFiles(prev => [...prev, ...imageFiles]);
-
-      imageFiles.forEach(file => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          setPreviews(prev => [...prev, {
-            name: file.name || `pasted-image-${Date.now()}.png`,
-            url: e.target.result,
-            size: file.size,
-            type: 'image'
-          }]);
-        };
-        reader.readAsDataURL(file);
-      });
-    }
+    setSelectedFiles(prev => [...prev, ...accepted]);
+    accepted.forEach(file => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        setPreviews(prev => [...prev, {
+          name: file.name || `pasted-image-${Date.now()}.png`,
+          url: e.target.result,
+          size: file.size,
+          type: 'image'
+        }]);
+      };
+      reader.readAsDataURL(file);
+    });
   };
 
   const handleFileSelect = (e) => {

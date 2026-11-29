@@ -19,8 +19,12 @@ export default function BiometricLockScreen() {
     try {
       const result = await LocalAuthentication.authenticateAsync({
         promptMessage: 'Unlock BandChat',
-        fallbackLabel: 'Use Password',
-        disableDeviceFallback: true,
+        // Device fallback on: when Face ID / fingerprint fails or is
+        // unavailable, the system offers the phone's own passcode / PIN /
+        // pattern, as it does for the lock screen. Without it the only way
+        // past a failed scan was signing out.
+        fallbackLabel: 'Use Passcode',
+        disableDeviceFallback: false,
         cancelLabel: 'Cancel',
       });
       if (result.success) {
@@ -41,7 +45,7 @@ export default function BiometricLockScreen() {
     Keyboard.dismiss();
   }, []);
 
-  // "Use Password" is a sign-out (there is no in-place password unlock), and
+  // "Sign In with Password" is a sign-out (there is no in-place password unlock), and
   // signing out clears this device's offline data — so say so and confirm.
   const confirmUsePassword = useCallback(() => {
     Alert.alert(
@@ -108,13 +112,13 @@ export default function BiometricLockScreen() {
           onPress={confirmUsePassword}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel="Use password instead"
+          accessibilityLabel="Sign out and use your BandChat password instead"
         >
           <Text
             style={[styles.fallbackButtonText, { color: colors.textSecondary }]}
             maxFontSizeMultiplier={1.4}
           >
-            Use Password
+            Sign In with Password
           </Text>
         </TouchableOpacity>
       </View>

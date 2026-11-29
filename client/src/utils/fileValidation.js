@@ -38,3 +38,31 @@ export function getMaxSizeForMimeType(mimeType) {
   if (mimeType === 'application/pdf' || mimeType === 'application/zip' || mimeType === 'application/x-zip-compressed') return MAX_DOCUMENT_SIZE;
   return null;
 }
+
+/**
+ * Image files carried by a paste event (a screenshot, "Copy image" in a
+ * browser, an image file copied in Finder/Explorer). Returns [] when the
+ * paste should be left alone as text.
+ *
+ * Word, Excel and similar apps put a rendered picture of the selection on
+ * the clipboard next to the text itself. That case is recognisable by plain
+ * text arriving together with a rich-text flavour, and there the user wants
+ * the text — so the picture is ignored.
+ */
+export function getPastedImages(event) {
+  const data = event.clipboardData;
+  if (!data?.items) return [];
+
+  const types = Array.from(data.types || []);
+  const isRichTextCopy = types.includes('text/plain') && (types.includes('text/html') || types.includes('text/rtf'));
+  if (isRichTextCopy) return [];
+
+  const images = [];
+  for (const item of data.items) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const file = item.getAsFile();
+      if (file) images.push(file);
+    }
+  }
+  return images;
+}
