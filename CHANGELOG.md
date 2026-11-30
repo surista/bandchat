@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.85] - 2026-11-30
+
+Web only. Verified by the setlist export tests; not checked on a printed page.
+
+### Changed
+
+- **Printed setlists centre each set's songs under its SET header.** Multi-set layouts left-aligned the titles (and MC lines and notes) beneath the header; they are now centred, for both Print and Word export. `client/src/utils/setlistExport.js`.
+
 ## [1.07.84] - 2026-11-30
 
 Verified by the web build and mobile lint; server tests not run (no test database) and not exercised against a real kitty before release.
