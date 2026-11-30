@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.86',
+    date: '2026-11-30',
+    items: [
+      { kind: 'changed', text: 'Printed setlists spread each set over the full height of the page.' },
+    ],
+  },
+  {
     version: '1.07.85',
     date: '2026-11-30',
     items: [

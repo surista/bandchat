@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.86] - 2026-11-30
+
+Web only. Verified by the setlist export tests; not checked on a printed page.
+
+### Changed
+
+- **Printed setlists: every set runs the full height of the page.** A short set used only the top of its column. The song list is now a flex column with `justify-content: space-between`, so spare room becomes equal gaps between rows; row heights and type size are unchanged. Word export is unaffected. `client/src/utils/setlistExport.js`.
+
 ## [1.07.85] - 2026-11-30
 
 Web only. Verified by the setlist export tests; not checked on a printed page.
