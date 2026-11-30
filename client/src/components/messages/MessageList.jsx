@@ -727,7 +727,11 @@ const MessageRow = memo(function MessageRow({
           aria-haspopup="menu"
         >...</button>
 
-        <div className={`absolute right-2 -top-3 z-10 transition-opacity hidden sm:block ${isReactionPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'}`}>
+        {/* Hover toolbar. On a wide window the row spans the whole pane, so
+            pinning this to the row's right edge put it a screen-width away
+            from a short message. Its right edge is held within 48rem of the
+            row's left instead; narrower panes still get the 0.5rem inset. */}
+        <div className={`absolute right-[max(0.5rem,calc(100%-48rem))] -top-3 z-10 transition-opacity hidden sm:block ${isReactionPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'}`}>
           {isReactionPickerOpen && (
             <div className="absolute right-0 bottom-full mb-1 z-10">
               <ReactionPicker

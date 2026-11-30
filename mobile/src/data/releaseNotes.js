@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.87',
+    date: '2026-11-30',
+    items: [
+      { kind: 'fixed', text: 'Web: the react / reply / pin buttons that appear when you hover a message stay next to it on wide screens.' },
+    ],
+  },
+  {
     version: '1.07.86',
     date: '2026-11-30',
     items: [

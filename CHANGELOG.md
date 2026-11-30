@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.87] - 2026-11-30
+
+Web only. Verified by the web build; not checked in a browser.
+
+### Fixed
+
+- **The message hover toolbar no longer sits at the far edge of a wide window.** It was pinned to the right edge of the message row, which spans the whole pane, so on a wide monitor the react/reply/pin buttons were a screen-width away from a short message. Its right edge is now held within 48rem of the row's left (`right: max(0.5rem, calc(100% - 48rem))`); narrower panes are unchanged. `client/src/components/messages/MessageList.jsx`.
+
 ## [1.07.86] - 2026-11-30
 
 Web only. Verified by the setlist export tests; not checked on a printed page.
