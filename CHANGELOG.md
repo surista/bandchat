@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.88] - 2026-11-30
+
+Web only. Verified by the setlist export tests; not checked on a printed page.
+
+### Changed
+
+- **Printed setlists: reverted the full-height spread from 1.07.86.** Sets are back to normal spacing from the top of the column; the stretched gaps on short sets were not liked. The centring from 1.07.85 stays. `client/src/utils/setlistExport.js`.
+
 ## [1.07.87] - 2026-11-30
 
 Web only. Verified by the web build; not checked in a browser.

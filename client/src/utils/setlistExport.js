@@ -349,20 +349,13 @@ export function buildSetlistHtml(setlist, opts = {}) {
     /* Song size is set once per column-count on the list, and the items size
        themselves in em off it — so the MC ratio holds at every layout.
        Bigger than before throughout: this gets read off the floor mid-set. */
-    /* Each set runs the full height of the page: the spare room below a short
-       set is shared out as equal gaps between its rows (space-between), so
-       Set 3's five songs span the same height as Set 2's sixteen. Rows keep
-       their own height — only the gaps grow — so an MC line stays small. */
-    .song-list {
-      list-style: none; padding: 0; flex: 1; font-size: ${baseFont}px;
-      display: flex; flex-direction: column; justify-content: space-between;
-    }
+    .song-list { list-style: none; padding: 0; flex: 1; font-size: ${baseFont}px; }
     .song-item { padding: 3px 0; font-size: 1em; line-height: 1.25; }
     /* MC rows are markers between songs, not entries to read at a glance, so
        they get a fraction of the height. The list previously used
        justify-content: space-evenly, which handed every <li> an equal share of
        the column regardless of its content — a one-word MC line occupied as
-       much page as a song title. Rows are now sized by their content. */
+       much page as a song title. Normal flow lets the shorter row be shorter. */
     .mc-item { padding: 0; font-style: italic; font-size: 0.55em; line-height: 1.1; color: #666; }
     /* em, so personal notes track whatever size their song row ended up at. */
     .note {
