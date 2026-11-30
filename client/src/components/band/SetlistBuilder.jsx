@@ -24,7 +24,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import api from '../../services/api';
 import { formatDuration } from '../../utils/formatDuration';
-import { computeSetlistDuration, computeSetDuration, formatSetlistDuration, getItemActualDuration, MC_DEFAULT_DURATION_SECS, formatTime12h, addMinutesToTime, isEncoreBreak, ENCORE_LABEL, ENCORE_BREAK_SECS } from '../../utils/setlistDuration';
+import { computeSetlistDuration, computeSetDuration, formatSetlistDuration, getItemActualDuration, MC_DEFAULT_DURATION_SECS, formatTime12h, addMinutesToTime, isEncoreMarker, ENCORE_LABEL, ENCORE_DISPLAY } from '../../utils/setlistDuration';
 import SongForm from './SongForm';
 
 // Helper to split items into sets based on SET_BREAK markers
@@ -203,6 +203,8 @@ function SortableItem({ item, index, totalItems, onRemove, onMove, getSongDispla
               ))}
             </select>
           </div>
+        ) : isEncoreMarker(item) ? (
+          <div className="flex-1 min-w-0 text-center text-purple-300 italic font-medium">{ENCORE_DISPLAY}</div>
         ) : item.type === 'MC' ? (
           <>
             <div className="flex-1 min-w-0">
@@ -290,7 +292,7 @@ function SetColumn({
 
   // Calculate set statistics - songs/MC only (exclude break duration)
   const setSongCount = set.items.filter(i => i.type !== 'MC' && i.type !== 'SET_BREAK').length;
-  const setMcCount = set.items.filter(i => i.type === 'MC').length;
+  const setMcCount = set.items.filter(i => i.type === 'MC' && !isEncoreMarker(i)).length;
   const playableItems = set.items.filter(it => it.type !== 'SET_BREAK');
   const { actualSecs: setActualSecs, paddedSecs: setPaddedSecs, paddingSecs: setPaddingSecs } = computeSetDuration(playableItems, { isFinalSet, paddingSecs });
   const setActualLabel = formatSetlistDuration(setActualSecs);
@@ -304,7 +306,20 @@ function SetColumn({
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-blue-400 font-bold">
-              📋 {isEncoreBreak(set.breakItem) ? ENCORE_LABEL : `Set ${setIndex + 1}`}
+              📋 Set {setIndex + 1}
+              {/* The only way to remove a set break in this column view:
+                  the break is the column's header, not a row. Removing it
+                  merges this set into the one before. */}
+              {set.breakItem && (
+                <button
+                  onClick={() => onRemove(set.breakItem)}
+                  className="ml-2 px-1.5 text-sm font-normal text-[var(--color-text-muted)] hover:text-red-400 rounded"
+                  title="Remove this set break (its songs join the previous set)"
+                  aria-label={`Remove set break before Set ${setIndex + 1}`}
+                >
+                  ✕
+                </button>
+              )}
             </h3>
             {timing && (
               <div className="text-cyan-300 text-xs mt-0.5">
@@ -459,7 +474,9 @@ function SetColumnItem({
 
         <span className="text-[var(--color-text-muted)] w-5 text-right text-sm">{localIndex + 1}.</span>
 
-        {item.type === 'MC' ? (
+        {isEncoreMarker(item) ? (
+          <div className="flex-1 min-w-0 text-center text-purple-300 italic text-sm font-medium">{ENCORE_DISPLAY}</div>
+        ) : item.type === 'MC' ? (
           <>
             <div className="flex-1 min-w-0">
               <div className="text-yellow-400 truncate text-sm font-medium">
@@ -691,7 +708,7 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
   };
 
   const handleAddSetBreak = async () => {
-    const existingBreaks = setlistItems.filter(i => i.type === 'SET_BREAK' && !isEncoreBreak(i)).length;
+    const existingBreaks = setlistItems.filter(i => i.type === 'SET_BREAK').length;
     const label = `Set ${existingBreaks + 2}`;
     try {
       const result = await api.addSetBreakToSetlist(setlist.id, label, 900);
@@ -701,10 +718,11 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
     }
   };
 
-  // An encore is a set break labelled "Encore" (see isEncoreBreak).
+  // The encore marker is an MC item labelled "Encore" (see isEncoreMarker):
+  // a line at the end of the last set, not a set of its own.
   const handleAddEncore = async () => {
     try {
-      const result = await api.addSetBreakToSetlist(setlist.id, ENCORE_LABEL, ENCORE_BREAK_SECS);
+      const result = await api.addMCToSetlist(setlist.id, 0, ENCORE_LABEL);
       setSetlistItems(prev => [...prev, result]);
     } catch (err) {
       toast.error(err.message);
@@ -793,7 +811,7 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
   const totalDuration = paddedSecs;
 
   const songCount = setlistItems.filter(i => i.type !== 'MC' && i.type !== 'SET_BREAK').length;
-  const mcCount = setlistItems.filter(i => i.type === 'MC').length;
+  const mcCount = setlistItems.filter(i => i.type === 'MC' && !isEncoreMarker(i)).length;
 
 
   // Split items into sets for multi-column view

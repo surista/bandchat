@@ -16,10 +16,11 @@
 
 export const RELEASE_NOTES = [
   {
-    version: '1.07.89',
+    version: '1.07.90',
     date: '2026-12-01',
     items: [
-      { kind: 'added', text: 'Setlists: add an Encore divider, alongside Set Break and MC Break.' },
+      { kind: 'added', text: 'Setlists: add a "~ Encore ~" line to mark where the encore starts.' },
+      { kind: 'fixed', text: 'Web: a set break can be removed with the ✕ beside the set heading.' },
     ],
   },
   {

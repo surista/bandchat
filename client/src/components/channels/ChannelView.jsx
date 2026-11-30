@@ -13,7 +13,7 @@ import MessageList from '../messages/MessageList';
 import MessageInput from '../messages/MessageInput';
 import ChannelMembersPanel from './ChannelMembersPanel';
 import PinnedMessagesPanel from './PinnedMessagesPanel';
-import { isEncoreBreak, ENCORE_LABEL } from '../../utils/setlistDuration';
+import { isEncoreMarker, ENCORE_DISPLAY } from '../../utils/setlistDuration';
 import Skeleton from '../common/Skeleton';
 import MemberProfile from '../common/MemberProfile';
 import SlashCommandPicker from '../messages/SlashCommandPicker';
@@ -1258,13 +1258,11 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
                   {(() => {
                     let setNumber = 1;
                     let songIndex = 0;
-                    let inEncore = false;
                     // Check if there are any SET_BREAK items
                     const hasSetBreaks = setlistSongs.some(ss => ss.type === 'SET_BREAK');
                     return setlistSongs.map((ss) => {
                       if (ss.type === 'SET_BREAK') {
-                        inEncore = isEncoreBreak(ss);
-                        if (!inEncore) setNumber++;
+                        setNumber++;
                         songIndex = 0;
                         return (
                           <div key={ss.id} className="my-2 border-t border-[var(--color-border)]" />
@@ -1277,12 +1275,14 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
                         <div key={ss.id}>
                           {showSetHeader && (
                             <div className={`flex items-center gap-2 py-1.5 ${setNumber > 1 ? '' : ''}`}>
-                              <span className="text-xs font-semibold text-green-400 uppercase tracking-wider">{inEncore ? ENCORE_LABEL : `Set ${setNumber}`}</span>
+                              <span className="text-xs font-semibold text-green-400 uppercase tracking-wider">Set {setNumber}</span>
                             </div>
                           )}
                           <div className="flex items-center gap-2 text-sm py-1 px-2 rounded hover:bg-[var(--color-bg-secondary)]">
                             <span className="text-[var(--color-text-muted)] w-5 text-right text-xs">{songIndex}</span>
-                            {ss.type === 'MC' ? (
+                            {isEncoreMarker(ss) ? (
+                              <span className="text-purple-300 italic">{ENCORE_DISPLAY}</span>
+                            ) : ss.type === 'MC' ? (
                               <span className="text-yellow-400 italic">{ss.label || 'MC Break'}</span>
                             ) : ss.song ? (
                               <>

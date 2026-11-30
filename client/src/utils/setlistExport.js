@@ -15,7 +15,7 @@
 import { format } from 'date-fns';
 import { escapeHtml } from './escapeHtml';
 import { formatDateOnly } from './formatDate';
-import { computeSetlistDuration, computeSetDuration, formatSetlistDuration, formatTime12h, addMinutesToTime } from './setlistDuration';
+import { computeSetlistDuration, computeSetDuration, formatSetlistDuration, formatTime12h, addMinutesToTime, isEncoreMarker, ENCORE_DISPLAY } from './setlistDuration';
 
 // Bounds for the print-preview font-size stepper (opts.fontSizeOverride).
 // MIN matches the auto-fit floor below; MAX is a sanity ceiling, not tied to
@@ -143,7 +143,9 @@ export function buildSetlistHtml(setlist, opts = {}) {
     set.items.forEach(item => {
       const note = notes[item.id]?.content?.trim();
       const noteHtml = note ? `<div class="note">${escapeHtml(note)}</div>` : '';
-      if (item.type === 'MC') {
+      if (isEncoreMarker(item)) {
+        itemsHtml += `<li class="mc-item encore-item">${ENCORE_DISPLAY}</li>`;
+      } else if (item.type === 'MC') {
         itemsHtml += `<li class="mc-item">&lt;${escapeHtml(item.label) || 'MC'}&gt;${noteHtml}</li>`;
       } else {
         const songName = escapeHtml(getSongName(item.song, useShortNames));
@@ -357,6 +359,10 @@ export function buildSetlistHtml(setlist, opts = {}) {
        the column regardless of its content — a one-word MC line occupied as
        much page as a song title. Normal flow lets the shorter row be shorter. */
     .mc-item { padding: 0; font-style: italic; font-size: 0.55em; line-height: 1.1; color: #666; }
+    /* "~ Encore ~": a marker line inside the last set, centred whatever the
+       column's own alignment. Sized like an MC row so the fit model, which
+       already budgets MC rows, needs no special case. */
+    .encore-item { text-align: center; color: #333; }
     /* em, so personal notes track whatever size their song row ended up at. */
     .note {
       display: block;

@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 import { formatDuration } from './formatDuration';
-import { computeSetlistDuration, formatSetlistDuration, MC_DEFAULT_DURATION_SECS } from './setlistDuration';
+import { computeSetlistDuration, formatSetlistDuration, MC_DEFAULT_DURATION_SECS, isEncoreMarker, ENCORE_DISPLAY } from './setlistDuration';
 
 // Personal notes render as a small italic line under their row, same as web.
 function noteHtml(note) {
@@ -47,6 +47,14 @@ export function buildSetlistHTML(setlistName, items, options = {}) {
           <td colspan="6">${escapeHtml(item.label || 'Set Break')}</td>
         </tr>`;
       songNumber = 0;
+      continue;
+    }
+
+    if (isEncoreMarker(item)) {
+      rowsHtml += `
+        <tr class="mc-row">
+          <td colspan="6" class="mc-label" style="text-align:center">${ENCORE_DISPLAY}</td>
+        </tr>`;
       continue;
     }
 

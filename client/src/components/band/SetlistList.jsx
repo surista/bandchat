@@ -3,7 +3,7 @@ import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import { formatDuration } from '../../utils/formatDuration';
 import { formatDateOnly } from '../../utils/formatDate';
-import { computeSetlistDuration, formatSetlistDuration, MC_DEFAULT_DURATION_SECS, formatTime12h } from '../../utils/setlistDuration';
+import { computeSetlistDuration, formatSetlistDuration, MC_DEFAULT_DURATION_SECS, formatTime12h, isEncoreMarker, ENCORE_DISPLAY } from '../../utils/setlistDuration';
 import SetlistPrintPreviewModal from './SetlistPrintPreviewModal';
 import SetlistBuilder from './SetlistBuilder';
 import SongForm from './SongForm';
@@ -977,6 +977,11 @@ function SetlistList({ workspaceId, workspaceName, workspace }) {
                         <div key={item.id} className="py-2 mt-3 first:mt-0 border-b border-blue-500/30">
                           <span className="text-blue-400 font-bold">📋 {item.label || 'Set Break'}</span>
                         </div>
+                      );
+                    }
+                    if (isEncoreMarker(item)) {
+                      return (
+                        <div key={item.id} className="py-2 text-center text-purple-300 italic">{ENCORE_DISPLAY}</div>
                       );
                     }
                     if (item.type === 'MC') {

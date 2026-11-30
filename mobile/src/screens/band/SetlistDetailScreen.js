@@ -19,7 +19,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useTheme } from '../../context/ThemeContext';
 import api from '../../services/api';
 import { formatDuration } from '../../utils/formatDuration';
-import { computeSetlistDuration, formatSetlistDuration, MC_DEFAULT_DURATION_SECS, getEffectiveSetBreakCount, isEncoreBreak, ENCORE_LABEL, ENCORE_BREAK_SECS } from '../../utils/setlistDuration';
+import { computeSetlistDuration, formatSetlistDuration, MC_DEFAULT_DURATION_SECS, getEffectiveSetBreakCount, isEncoreMarker, ENCORE_LABEL, ENCORE_DISPLAY } from '../../utils/setlistDuration';
 import { buildSetlistHTML } from '../../utils/buildSetlistHTML';
 import ActionSheet from '../../components/ActionSheet';
 import { successNotification, mediumImpact, selectionFeedback } from '../../utils/haptics';
@@ -366,10 +366,11 @@ export default function SetlistDetailScreen({ navigation, route }) {
     }
   }, [setlistId, loadSetlist]);
 
-  // An encore is a set break labelled "Encore" (see isEncoreBreak).
+  // The encore marker is an MC item labelled "Encore" (see isEncoreMarker):
+  // a line at the end of the last set, not a set of its own.
   const addEncore = useCallback(async () => {
     try {
-      await api.addSetBreakToSetlist(setlistId, ENCORE_LABEL, ENCORE_BREAK_SECS);
+      await api.addMCToSetlist(setlistId, 0, ENCORE_LABEL);
       loadSetlist();
     } catch (err) {
       Alert.alert('Error', 'Failed to add encore');
@@ -465,15 +466,12 @@ export default function SetlistDetailScreen({ navigation, route }) {
       let hasContent = false;
       for (let i = 0; i < index; i++) {
         if (items[i].type !== 'SET_BREAK') hasContent = true;
-        if (items[i].type === 'SET_BREAK' && hasContent && !isEncoreBreak(items[i])) setNumber++;
+        if (items[i].type === 'SET_BREAK' && hasContent) setNumber++;
       }
       // Show header if this is the first item, or the previous item was a set break
       const isFirstItem = index === 0;
       const prevIsBreak = index > 0 && items[index - 1].type === 'SET_BREAK';
-      // An encore's own divider row already says "Encore", so the songs
-      // after it get no "Set N" header.
-      const prevIsEncore = prevIsBreak && isEncoreBreak(items[index - 1]);
-      if ((isFirstItem || prevIsBreak) && !prevIsEncore) {
+      if (isFirstItem || prevIsBreak) {
         setHeader = (
           <View style={styles.setHeaderRow}>
             <View style={[styles.setHeaderLine, { backgroundColor: colors.border }]} />
@@ -496,6 +494,26 @@ export default function SetlistDetailScreen({ navigation, route }) {
             </TouchableOpacity>
           )}
         </View>
+      );
+    }
+
+    if (isEncoreMarker(item)) {
+      return (
+        <>
+          {!isDragItem && setHeader}
+          <View style={[styles.itemRow, { backgroundColor: colors.bgSecondary }]} accessible={!editing} accessibilityLabel="Encore">
+            <View style={styles.itemContent}>
+              <Text style={[styles.encoreText, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
+                {ENCORE_DISPLAY}
+              </Text>
+            </View>
+            {editing && (
+              <TouchableOpacity onPress={() => removeItem(item)} style={styles.removeButton} hitSlop={REMOVE_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Remove encore">
+                <Text style={styles.removeText} maxFontSizeMultiplier={1.5}>{'\u2715'}</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </>
       );
     }
 
@@ -754,7 +772,7 @@ export default function SetlistDetailScreen({ navigation, route }) {
           <PressableRow style={[styles.toolbarButton, { backgroundColor: colors.bgTertiary }]} onPress={addSetBreak} accessibilityRole="button" accessibilityLabel="Add set break" accessibilityHint="Add a set break">
             <Text style={[styles.toolbarButtonTextDark, { color: colors.textPrimary }]} maxFontSizeMultiplier={1.5} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>+ Set Break</Text>
           </PressableRow>
-          <PressableRow style={[styles.toolbarButton, { backgroundColor: colors.bgTertiary }]} onPress={addEncore} accessibilityRole="button" accessibilityLabel="Add encore" accessibilityHint="Add an encore divider">
+          <PressableRow style={[styles.toolbarButton, { backgroundColor: colors.bgTertiary }]} onPress={addEncore} accessibilityRole="button" accessibilityLabel="Add encore" accessibilityHint="Adds an encore line at the end of the setlist">
             <Text style={[styles.toolbarButtonTextDark, { color: colors.textPrimary }]} maxFontSizeMultiplier={1.5} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>+ Encore</Text>
           </PressableRow>
           <PressableRow style={[styles.toolbarButton, { backgroundColor: colors.bgTertiary }]} onPress={addMC} accessibilityRole="button" accessibilityLabel="Add MC">
@@ -1100,6 +1118,7 @@ const styles = StyleSheet.create({
   },
   toolbarButtonText: { color: '#ffffff', fontSize: 14, fontWeight: '600' },
   toolbarButtonTextDark: { fontSize: 14, fontWeight: '600' },
+  encoreText: { fontSize: 15, fontStyle: 'italic', fontWeight: '600', textAlign: 'center' },
   emptyIcon: { fontSize: 40, marginBottom: 12 },
   emptyText: { fontSize: 15 },
   emptyHint: { fontSize: 13, marginTop: 6, textAlign: 'center', opacity: 0.7 },

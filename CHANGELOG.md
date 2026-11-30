@@ -2,6 +2,18 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.90] - 2026-12-01
+
+Verified by the web build, mobile lint and the unit tests on both platforms; not exercised in a browser or on a device.
+
+### Changed
+
+- **Encore is a line, not a section.** 1.07.89 made it a set of its own; it is now a `~ Encore ~` marker row inside the last set, on web, mobile and printed setlists. It is stored as an MC item labelled "Encore" (`isEncoreMarker()` in `utils/setlistDuration.js` on both platforms), takes no time and is not counted as an MC. An "Encore" set break created under 1.07.89 is now an ordinary set break and can be removed as below.
+
+### Fixed
+
+- **A set break can be removed in the web builder's column view.** There the break is the column's header rather than a row, so it had no remove control at all. Each set header after the first now has a ✕ that removes the break and merges the set into the previous one. `client/src/components/band/SetlistBuilder.jsx`.
+
 ## [1.07.89] - 2026-12-01
 
 Verified by the web build, mobile lint and the unit tests on both platforms; not exercised in a browser or on a device.
