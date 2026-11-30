@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.94] - 2026-12-01
+
+Web only. Verified by the web build; not exercised in a browser.
+
+### Changed
+
+- **Private notes in the setlist editor are hidden unless switched on.** A "Show notes / Hide notes" toggle sits to the left of + Set Break; the per-song note fields are off by default and the choice is remembered per browser (`setlistBuilder.showNotes`). Hiding them deletes nothing, and existing notes still print. `client/src/components/band/SetlistBuilder.jsx`.
+
 ## [1.07.93] - 2026-12-01
 
 Verified by the web build, mobile lint and `prisma validate`; not exercised in a browser or on a device, and the schema change not run against a database before release.

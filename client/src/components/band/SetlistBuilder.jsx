@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { useToast } from '../../context/ToastContext';
+import { storage } from '../../services/storage';
 import { hapticMedium } from '../../services/haptic';
 import SetlistPrintPreviewModal from './SetlistPrintPreviewModal';
 import {
@@ -632,6 +633,16 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
   const [setlistItems, setSetlistItems] = useState(setlist.songs || []);
   const [searchQuery, setSearchQuery] = useState('');
   const [saving, setSaving] = useState(false);
+  // The per-song "private note" fields are off unless asked for: most people
+  // never use them, and they double the height of every row. Remembered per
+  // browser. Hiding them does not delete notes, and notes still print.
+  const [showNotes, setShowNotes] = useState(() => storage.getBool('setlistBuilder.showNotes', false));
+  const toggleShowNotes = () => {
+    setShowNotes(prev => {
+      storage.setBool('setlistBuilder.showNotes', !prev);
+      return !prev;
+    });
+  };
   const [useShortNames, setUseShortNames] = useState(setlist.useShortNames || false);
   const [startTime, setStartTime] = useState(setlist.startTime || '');
   const [exportPreview, setExportPreview] = useState(null); // { setlist, opts }
@@ -1189,6 +1200,14 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
             <span>Setlist Order {saving && '(saving...)'}</span>
             <div className="flex gap-2">
               <button
+                onClick={toggleShowNotes}
+                aria-pressed={showNotes}
+                title={showNotes ? 'Hide the private note under each song' : 'Show a private note under each song'}
+                className={`px-3 py-2 text-xs rounded font-medium touch-manipulation normal-case border ${showNotes ? 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] border-[var(--color-border)]' : 'bg-transparent text-[var(--color-text-muted)] border-[var(--color-border)] hover:text-[var(--color-text-primary)]'}`}
+              >
+                📝 {showNotes ? 'Hide notes' : 'Show notes'}
+              </button>
+              <button
                 onClick={handleAddSetBreak}
                 className="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs rounded font-medium touch-manipulation"
               >
@@ -1245,7 +1264,7 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
                       nextBreakItem={sets[setIndex + 1]?.breakItem}
                       onSongClick={handleSongClick}
                       notes={notes}
-                      onSaveNote={handleSaveNote}
+                      onSaveNote={showNotes ? handleSaveNote : undefined}
                     />
                   ))}
                 </div>
@@ -1278,7 +1297,7 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
                         onItemDurationChange={handleItemDurationChange}
                         onSongClick={handleSongClick}
                         userNote={notes[item.id]?.content || ''}
-                        onSaveNote={handleSaveNote}
+                        onSaveNote={showNotes ? handleSaveNote : undefined}
                       />
                     ))}
                   </div>

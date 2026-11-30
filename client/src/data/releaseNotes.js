@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.94',
+    date: '2026-12-01',
+    items: [
+      { kind: 'changed', text: 'Web: private notes in the setlist editor are hidden by default. Use "Show notes" at the top of the setlist to bring them back.' },
+    ],
+  },
+  {
     version: '1.07.93',
     date: '2026-12-01',
     items: [
