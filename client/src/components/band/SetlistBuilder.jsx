@@ -136,7 +136,7 @@ function McDurationSelect({ item, onChange }) {
   );
 }
 
-function SortableItem({ item, index, displayNumber, totalItems, onRemove, onMove, getSongDisplayName, useShortNames, formatDuration, onItemDurationChange, onSongClick, userNote, onSaveNote }) {
+function SortableItem({ item, index, displayNumber, totalItems, onRemove, onDuplicate, onMove, getSongDisplayName, useShortNames, formatDuration, onItemDurationChange, onSongClick, userNote, onSaveNote }) {
   const {
     attributes,
     listeners,
@@ -160,7 +160,7 @@ function SortableItem({ item, index, displayNumber, totalItems, onRemove, onMove
         item.type === 'SET_BREAK'
           ? 'bg-blue-900/40 hover:bg-blue-900/60 border-l-4 border-blue-500'
           : isEncoreMarker(item)
-          ? 'bg-transparent'
+          ? 'relative bg-[var(--color-bg-primary)]'
           : item.type === 'MC'
           ? 'bg-yellow-900/30 hover:bg-yellow-900/50'
           : 'bg-[var(--color-bg-primary)] hover:bg-[var(--color-bg-secondary)]'
@@ -218,7 +218,12 @@ function SortableItem({ item, index, displayNumber, totalItems, onRemove, onMove
             </select>
           </div>
         ) : isEncoreMarker(item) ? (
-          <div className="flex-1 min-w-0 text-center text-purple-300 italic font-medium">{ENCORE_DISPLAY}</div>
+          <>
+            {/* Spacer keeps the controls in place; the label is centred on
+                the whole row, not on the gap between the controls. */}
+            <div className="flex-1" />
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-purple-300 italic font-medium">{ENCORE_DISPLAY}</div>
+          </>
         ) : item.type === 'MC' ? (
           <>
             <div className="flex-1 min-w-0">
@@ -264,6 +269,19 @@ function SortableItem({ item, index, displayNumber, totalItems, onRemove, onMove
           </>
         )}
 
+        {/* Same song again later in the night: adds a second copy at the end. */}
+        {item.type !== 'SET_BREAK' && item.type !== 'MC' && item.songId && onDuplicate && (
+          <button
+            onClick={() => onDuplicate(item)}
+            className="w-10 h-10 flex items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] rounded touch-manipulation"
+            title="Add this song again"
+            aria-label={`Add ${getSongDisplayName(item.song)} to the setlist again`}
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+          </button>
+        )}
         <button
           onClick={() => onRemove(item)}
           className="w-10 h-10 flex items-center justify-center text-[var(--color-text-muted)] hover:text-red-400 hover:bg-[var(--color-bg-tertiary)] rounded touch-manipulation"
@@ -289,6 +307,7 @@ function SetColumn({
   setIndex,
   globalStartIndex,
   onRemove,
+  onDuplicate,
   onMoveGlobal,
   getSongDisplayName,
   useShortNames,
@@ -384,6 +403,7 @@ function SetColumn({
                     totalItems={set.items.length}
                     globalIndex={globalIndex}
                     onRemove={onRemove}
+                    onDuplicate={onDuplicate}
                     onMoveGlobal={onMoveGlobal}
                     getSongDisplayName={getSongDisplayName}
                     useShortNames={useShortNames}
@@ -426,6 +446,7 @@ function SetColumnItem({
   totalItems,
   globalIndex,
   onRemove,
+  onDuplicate,
   onMoveGlobal,
   getSongDisplayName,
   useShortNames,
@@ -456,7 +477,7 @@ function SetColumnItem({
       style={style}
       className={`flex flex-col ${
         isEncoreMarker(item)
-          ? 'bg-transparent'
+          ? 'relative bg-[var(--color-bg-primary)]'
           : item.type === 'MC'
           ? 'bg-yellow-900/30 hover:bg-yellow-900/50'
           : 'bg-[var(--color-bg-primary)] hover:bg-[var(--color-bg-secondary)]'
@@ -494,7 +515,12 @@ function SetColumnItem({
         <span className="text-[var(--color-text-muted)] w-5 text-right text-sm">{isEncoreMarker(item) ? '' : `${displayNumber}.`}</span>
 
         {isEncoreMarker(item) ? (
-          <div className="flex-1 min-w-0 text-center text-purple-300 italic text-sm font-medium">{ENCORE_DISPLAY}</div>
+          <>
+            {/* Spacer keeps the controls in place; the label is centred on
+                the whole row, not on the gap between the controls. */}
+            <div className="flex-1" />
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-purple-300 italic text-sm font-medium">{ENCORE_DISPLAY}</div>
+          </>
         ) : item.type === 'MC' ? (
           <>
             <div className="flex-1 min-w-0">
@@ -539,6 +565,19 @@ function SetColumnItem({
           </>
         )}
 
+        {/* Same song again later in the night: adds a second copy at the end. */}
+        {item.type !== 'SET_BREAK' && item.type !== 'MC' && item.songId && onDuplicate && (
+          <button
+            onClick={() => onDuplicate(item)}
+            className="w-8 h-8 flex items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] rounded touch-manipulation"
+            title="Add this song again"
+            aria-label={`Add ${getSongDisplayName(item.song)} to the setlist again`}
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+          </button>
+        )}
         <button
           onClick={() => onRemove(item)}
           className="w-8 h-8 flex items-center justify-center text-[var(--color-text-muted)] hover:text-red-400 hover:bg-[var(--color-bg-tertiary)] rounded touch-manipulation"
@@ -712,6 +751,19 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
     try {
       const result = await api.addSongToSetlist(setlist.id, songId);
       setSetlistItems(prev => [...prev, result]);
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  // The picker hides songs already in the setlist, so a repeat is added from
+  // the song's own row. It lands at the end; drag it into place.
+  const handleDuplicateSong = async (item) => {
+    if (!item?.songId) return;
+    try {
+      const result = await api.addSongToSetlist(setlist.id, item.songId);
+      setSetlistItems(prev => [...prev, result]);
+      toast.success('Added again at the end of the setlist');
     } catch (err) {
       toast.error(err.message);
     }
@@ -1181,6 +1233,7 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
                       setIndex={setIndex}
                       globalStartIndex={setStartIndices[setIndex]}
                       onRemove={handleRemoveItem}
+                      onDuplicate={handleDuplicateSong}
                       onMoveGlobal={moveItem}
                       getSongDisplayName={getSongDisplayName}
                       useShortNames={useShortNames}
@@ -1217,6 +1270,7 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
                         displayNumber={rowNumber(setlistItems, index)}
                         totalItems={setlistItems.length}
                         onRemove={handleRemoveItem}
+                        onDuplicate={handleDuplicateSong}
                         onMove={moveItem}
                         getSongDisplayName={getSongDisplayName}
                         useShortNames={useShortNames}

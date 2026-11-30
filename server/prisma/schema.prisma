@@ -476,8 +476,10 @@ model SetlistSong {
 
   notes SetlistSongNote[] // Per-user personal annotations
 
-  @@unique([setlistId, songId])
+  // No unique on (setlistId, songId): the same song can appear more than
+  // once in a setlist (bands do play a song twice in a night).
   @@index([setlistId, position])
+  @@index([setlistId, songId])
 }
 
 enum SetlistItemType {

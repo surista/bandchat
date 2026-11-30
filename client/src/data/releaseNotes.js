@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.93',
+    date: '2026-12-01',
+    items: [
+      { kind: 'added', text: 'Setlists: play a song twice in a night — use the copy button on a song in the setlist editor to add it again.' },
+    ],
+  },
+  {
     version: '1.07.90',
     date: '2026-12-01',
     items: [

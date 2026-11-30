@@ -2,6 +2,18 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.93] - 2026-12-01
+
+Verified by the web build, mobile lint and `prisma validate`; not exercised in a browser or on a device, and the schema change not run against a database before release.
+
+### Added
+
+- **The same song can be in a setlist more than once (web + mobile).** Each song row in the setlist editor has an "add this song again" button; the copy lands at the end and can be dragged into place. The song picker still hides songs already in the setlist. Schema: dropped `@@unique([setlistId, songId])` on `SetlistSong` (replaced by a plain index), applied by `prisma db push` on server start. `server/prisma/schema.prisma`, `client/src/components/band/SetlistBuilder.jsx`, `mobile/src/screens/band/SetlistDetailScreen.js`.
+
+### Fixed
+
+- **The Encore divider's label is centred on the row** in the web builder, rather than on the space left between the row's controls, and the row has its own background so it no longer blends into the empty column below it.
+
 ## [1.07.92] - 2026-12-01
 
 Web only. Verified by the web build; not exercised in a browser.

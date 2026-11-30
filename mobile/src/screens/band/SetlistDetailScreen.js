@@ -293,6 +293,21 @@ export default function SetlistDetailScreen({ navigation, route }) {
     }
   }, [setlistId, loadSetlist]);
 
+  // Same song again later in the night. The picker hides songs already in
+  // the setlist, so a repeat is added from the song's own row; it lands at
+  // the end and can be dragged into place.
+  const duplicateSong = useCallback(async (item) => {
+    const songId = item?.song?.id || item?.songId;
+    if (!songId) return;
+    selectionFeedback();
+    try {
+      await api.addSongToSetlist(setlistId, songId);
+      loadSetlist();
+    } catch (err) {
+      Alert.alert('Error', err.message || 'Failed to add the song again');
+    }
+  }, [setlistId, loadSetlist]);
+
   // Add song
   const openSongPicker = useCallback(async () => {
     // Also hide adds still in flight from a previous session of the picker.
@@ -565,7 +580,10 @@ export default function SetlistDetailScreen({ navigation, route }) {
         // The row is one accessible element, which hides the Remove button
         // inside it from VoiceOver — offer it as a custom action instead.
         accessibilityActions={editing ? REMOVE_A11Y_ACTIONS : undefined}
-        onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'remove') removeItem(item); }}
+        onAccessibilityAction={(e) => {
+          if (e.nativeEvent.actionName === 'remove') removeItem(item);
+          if (e.nativeEvent.actionName === 'duplicate') duplicateSong(item);
+        }}
       >
         <Text style={[styles.songNumber, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>{songNumber}</Text>
         <View style={styles.itemContent}>
@@ -587,9 +605,14 @@ export default function SetlistDetailScreen({ navigation, route }) {
           </Text>
         ) : null}
         {editing ? (
-          <TouchableOpacity onPress={() => removeItem(item)} style={styles.removeButton} hitSlop={REMOVE_HIT_SLOP} accessibilityRole="button" accessibilityLabel={`Remove ${item.song?.title || 'song'}`}>
-            <Text style={styles.removeText} maxFontSizeMultiplier={1.5}>{'\u2715'}</Text>
-          </TouchableOpacity>
+          <>
+            <TouchableOpacity onPress={() => duplicateSong(item)} style={styles.removeButton} hitSlop={DUPLICATE_HIT_SLOP} accessibilityRole="button" accessibilityLabel={`Add ${item.song?.title || 'song'} again`}>
+              <Ionicons name="copy-outline" size={18} color={colors.textSecondary} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => removeItem(item)} style={styles.removeButton} hitSlop={REMOVE_HIT_SLOP} accessibilityRole="button" accessibilityLabel={`Remove ${item.song?.title || 'song'}`}>
+              <Text style={styles.removeText} maxFontSizeMultiplier={1.5}>{'\u2715'}</Text>
+            </TouchableOpacity>
+          </>
         ) : (
           <Ionicons name="chevron-forward" size={14} color={colors.textSecondary} style={{ opacity: 0.4, marginLeft: 4 }} />
         )}
@@ -608,7 +631,7 @@ export default function SetlistDetailScreen({ navigation, route }) {
         )}
       </>
     );
-  }, [colors, editing, items, removeItem, getSongDisplayName, navigation, workspaceId]);
+  }, [colors, editing, items, removeItem, duplicateSong, getSongDisplayName, navigation, workspaceId]);
 
   const renderItem = useCallback(({ item, index }) => {
     return renderSetlistItem({ item, index });
@@ -1026,7 +1049,13 @@ export default function SetlistDetailScreen({ navigation, route }) {
 // platform minimum without moving it closer to the drag handle visually.
 const REMOVE_SLOP = Math.max(0, (MIN_TOUCH_TARGET - 24) / 2);
 const REMOVE_HIT_SLOP = { top: REMOVE_SLOP, bottom: REMOVE_SLOP, left: REMOVE_SLOP, right: REMOVE_SLOP };
-const REMOVE_A11Y_ACTIONS = [{ name: 'remove', label: 'Remove from setlist' }];
+// The duplicate button sits right beside Remove, so it gets vertical slop
+// only — horizontal slop would overlap the neighbouring button's target.
+const DUPLICATE_HIT_SLOP = { top: REMOVE_SLOP, bottom: REMOVE_SLOP, left: 6, right: 2 };
+const REMOVE_A11Y_ACTIONS = [
+  { name: 'remove', label: 'Remove from setlist' },
+  { name: 'duplicate', label: 'Add to setlist again' },
+];
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
