@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.92] - 2026-12-01
+
+Web only. Verified by the web build; not exercised in a browser.
+
+### Fixed
+
+- **The Encore divider no longer has a "private note" field.** It is a divider, not an entry, so the per-row note input is hidden for it in both builder views. `client/src/components/band/SetlistBuilder.jsx`.
+
 ## [1.07.91] - 2026-12-01
 
 Verified by the web build and mobile lint; not exercised in a browser or on a device.

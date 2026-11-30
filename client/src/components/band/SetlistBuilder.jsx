@@ -159,6 +159,8 @@ function SortableItem({ item, index, displayNumber, totalItems, onRemove, onMove
       className={`flex flex-col ${
         item.type === 'SET_BREAK'
           ? 'bg-blue-900/40 hover:bg-blue-900/60 border-l-4 border-blue-500'
+          : isEncoreMarker(item)
+          ? 'bg-transparent'
           : item.type === 'MC'
           ? 'bg-yellow-900/30 hover:bg-yellow-900/50'
           : 'bg-[var(--color-bg-primary)] hover:bg-[var(--color-bg-secondary)]'
@@ -271,7 +273,8 @@ function SortableItem({ item, index, displayNumber, totalItems, onRemove, onMove
         </button>
       </div>
       {/* Personal note row — only for song/MC items, not set breaks. */}
-      {item.type !== 'SET_BREAK' && onSaveNote && (
+      {/* Dividers (set break, encore) take no private note. */}
+      {item.type !== 'SET_BREAK' && !isEncoreMarker(item) && onSaveNote && (
         <div className="px-3 pb-2 -mt-1 pl-[88px]">
           <NoteInput value={userNote} onSave={(c) => onSaveNote(item.id, c)} />
         </div>
@@ -452,7 +455,9 @@ function SetColumnItem({
       ref={setNodeRef}
       style={style}
       className={`flex flex-col ${
-        item.type === 'MC'
+        isEncoreMarker(item)
+          ? 'bg-transparent'
+          : item.type === 'MC'
           ? 'bg-yellow-900/30 hover:bg-yellow-900/50'
           : 'bg-[var(--color-bg-primary)] hover:bg-[var(--color-bg-secondary)]'
       }`}
@@ -542,7 +547,7 @@ function SetColumnItem({
           ✕
         </button>
       </div>
-      {onSaveNote && (
+      {!isEncoreMarker(item) && onSaveNote && (
         <div className="px-2 pb-1.5 pl-[68px]">
           <NoteInput value={userNote} onSave={(c) => onSaveNote(item.id, c)} compact />
         </div>
