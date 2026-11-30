@@ -84,3 +84,15 @@ export function formatSetlistDuration(totalSecs) {
   }
   return `${m}:${String(s).padStart(2, '0')}`;
 }
+
+/**
+ * An encore is stored as a SET_BREAK whose label is "Encore" — no separate
+ * item type, so every place that already splits sets on SET_BREAK (exports,
+ * live mode, durations, older app versions) keeps working. Callers only need
+ * this to title the section "Encore" instead of "Set N".
+ */
+export const ENCORE_LABEL = 'Encore';
+export const ENCORE_BREAK_SECS = 300;
+export function isEncoreBreak(item) {
+  return item?.type === 'SET_BREAK' && (item.label || '').trim().toLowerCase() === 'encore';
+}

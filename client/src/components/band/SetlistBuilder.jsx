@@ -24,7 +24,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import api from '../../services/api';
 import { formatDuration } from '../../utils/formatDuration';
-import { computeSetlistDuration, computeSetDuration, formatSetlistDuration, getItemActualDuration, MC_DEFAULT_DURATION_SECS, formatTime12h, addMinutesToTime } from '../../utils/setlistDuration';
+import { computeSetlistDuration, computeSetDuration, formatSetlistDuration, getItemActualDuration, MC_DEFAULT_DURATION_SECS, formatTime12h, addMinutesToTime, isEncoreBreak, ENCORE_LABEL, ENCORE_BREAK_SECS } from '../../utils/setlistDuration';
 import SongForm from './SongForm';
 
 // Helper to split items into sets based on SET_BREAK markers
@@ -304,7 +304,7 @@ function SetColumn({
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-blue-400 font-bold">
-              📋 Set {setIndex + 1}
+              📋 {isEncoreBreak(set.breakItem) ? ENCORE_LABEL : `Set ${setIndex + 1}`}
             </h3>
             {timing && (
               <div className="text-cyan-300 text-xs mt-0.5">
@@ -691,10 +691,20 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
   };
 
   const handleAddSetBreak = async () => {
-    const existingBreaks = setlistItems.filter(i => i.type === 'SET_BREAK').length;
+    const existingBreaks = setlistItems.filter(i => i.type === 'SET_BREAK' && !isEncoreBreak(i)).length;
     const label = `Set ${existingBreaks + 2}`;
     try {
       const result = await api.addSetBreakToSetlist(setlist.id, label, 900);
+      setSetlistItems(prev => [...prev, result]);
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  // An encore is a set break labelled "Encore" (see isEncoreBreak).
+  const handleAddEncore = async () => {
+    try {
+      const result = await api.addSetBreakToSetlist(setlist.id, ENCORE_LABEL, ENCORE_BREAK_SECS);
       setSetlistItems(prev => [...prev, result]);
     } catch (err) {
       toast.error(err.message);
@@ -1094,6 +1104,12 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
                 className="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs rounded font-medium touch-manipulation"
               >
                 + Set Break
+              </button>
+              <button
+                onClick={handleAddEncore}
+                className="px-3 py-2 bg-purple-600 hover:bg-purple-500 text-white text-xs rounded font-medium touch-manipulation"
+              >
+                + Encore
               </button>
               <button
                 onClick={handleAddMC}

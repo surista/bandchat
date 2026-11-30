@@ -38,7 +38,7 @@ import ImageViewer from '../../components/ImageViewer';
 import ActionSheet from '../../components/ActionSheet';
 import ReactionUsersSheet from '../../components/ReactionUsersSheet';
 import { selectionFeedback, successNotification, errorNotification } from '../../utils/haptics';
-import { isSongItem } from '../../utils/setlistDuration';
+import { isSongItem, isEncoreBreak, ENCORE_LABEL } from '../../utils/setlistDuration';
 import { format, isSameDay } from 'date-fns';
 import { useLayout } from '../../hooks/useLayout';
 import useMessageActions from '../../hooks/useMessageActions';
@@ -1416,10 +1416,12 @@ export default function ChannelScreen({ navigation, route }) {
                 (() => {
                   let setNumber = 1;
                   let songIndex = 0;
+                  let inEncore = false;
                   const hasSetBreaks = setlistSongs.some(ss => ss.type === 'SET_BREAK');
                   return setlistSongs.map((ss) => {
                     if (ss.type === 'SET_BREAK') {
-                      setNumber++;
+                      inEncore = isEncoreBreak(ss);
+                      if (!inEncore) setNumber++;
                       songIndex = 0;
                       return (
                         <View key={ss.id} style={[styles.setlistBreak, { borderTopColor: colors.border }]} />
@@ -1431,7 +1433,7 @@ export default function ChannelScreen({ navigation, route }) {
                       <View key={ss.id}>
                         {showSetHeader && (
                           <View style={styles.setlistSetHeader}>
-                            <Text style={[styles.setlistSetLabel, { color: colors.badgeSet }]} maxFontSizeMultiplier={1.2}>Set {setNumber}</Text>
+                            <Text style={[styles.setlistSetLabel, { color: colors.badgeSet }]} maxFontSizeMultiplier={1.2}>{inEncore ? ENCORE_LABEL : `Set ${setNumber}`}</Text>
                           </View>
                         )}
                         <View style={styles.setlistSongRow}>

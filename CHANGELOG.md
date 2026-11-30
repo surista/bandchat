@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.89] - 2026-12-01
+
+Verified by the web build, mobile lint and the unit tests on both platforms; not exercised in a browser or on a device.
+
+### Added
+
+- **Encore divider in setlists (web + mobile).** A **+ Encore** button sits beside + Set Break and + MC Break. An encore is stored as a `SET_BREAK` labelled "Encore" (`isEncoreBreak()` in `utils/setlistDuration.js` on both platforms), so there is no schema change and everything that already splits sets on `SET_BREAK` — exports, live mode, durations, older app versions — keeps working. The section is titled "Encore" instead of "Set N" in the web builder, the pinned-setlist banner and the mobile setlist screen; print/Word export already used the break's label. Default break length is 5 minutes. `client/src/components/band/SetlistBuilder.jsx`, `client/src/components/channels/ChannelView.jsx`, `mobile/src/screens/band/SetlistDetailScreen.js`, `mobile/src/screens/workspace/ChannelScreen.js`.
+
 ## [1.07.88] - 2026-11-30
 
 Web only. Verified by the setlist export tests; not checked on a printed page.
