@@ -2,6 +2,15 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.84] - 2026-11-30
+
+Verified by the web build and mobile lint; server tests not run (no test database) and not exercised against a real kitty before release.
+
+### Fixed
+
+- **A completed gig's kitty entry follows the gig.** The entry was written once at completion and then frozen, so correcting the fee afterwards left the kitty wrong, and a negative fee (pay-to-play / noruma) was never recorded. `syncGigKittyTransaction()` in `server/src/routes/gigs.js` now runs on completion and on every save of a completed gig: it updates amount, title and date, records a negative fee as an EXPENSE, and removes the entry when the fee is zero. A deleted entry is only recreated when the fee itself changes.
+- **Gig-linked kitty entries can be deleted (web + mobile).** They were locked against both edit and delete. Delete is now available; Edit stays off because the amount follows the gig's fee. `client/src/components/band/BandKitty.jsx`, `mobile/src/screens/band/KittyScreen.js`.
+
 ## [1.07.83] - 2026-11-30
 
 Verified by the web build and mobile lint; not exercised on a device before release.

@@ -1437,6 +1437,16 @@ router.put('/:gigId', authenticate, async (req, res) => {
       await refreshPendingGigPosts(gig, io);
     }
 
+    // Keep a completed gig's kitty entry in step with the gig. Without this
+    // the entry was written once at completion and then frozen, so correcting
+    // the fee afterwards left the kitty balance wrong. A missing entry is only
+    // (re)created when the pay itself changed -- one the band deleted on
+    // purpose shouldn't come back because someone fixed a typo in the title.
+    if (gig.status === 'COMPLETED') {
+      const payChanged = pay !== undefined && Number(existingGig.pay || 0) !== Number(gig.pay || 0);
+      await syncGigKittyTransaction(io, gig, req.user.id, { createIfMissing: payChanged });
+    }
+
     // Send push notification for gig update
     // Personal events: creator + admins only (see the create path).
     const wsMembers = await prisma.workspaceMember.findMany({
@@ -1658,49 +1668,8 @@ router.put('/:gigId/complete', authenticate, async (req, res) => {
     // Carries the full gig (notes, pay) -- personal events go to creator + admins only.
     await emitGigEvent(io, 'gig:completed', updatedGig);
 
-    // Auto-create kitty transaction for gig pay
-    if (existingGig.pay && existingGig.pay > 0) {
-      try {
-        // Get or create band kitty
-        let kitty = await prisma.bandKitty.findUnique({
-          where: { workspaceId: existingGig.workspaceId }
-        });
-
-        if (!kitty) {
-          kitty = await prisma.bandKitty.create({
-            data: { workspaceId: existingGig.workspaceId }
-          });
-        }
-
-        // Check if transaction already exists for this gig
-        const existingTransaction = await prisma.kittyTransaction.findFirst({
-          where: { gigId: req.params.gigId }
-        });
-
-        if (!existingTransaction) {
-          const transaction = await prisma.kittyTransaction.create({
-            data: {
-              kittyId: kitty.id,
-              type: 'GIG_PAY',
-              amount: existingGig.pay,
-              description: `Gig: ${existingGig.title}`,
-              date: existingGig.date,
-              gigId: req.params.gigId,
-              createdById: req.user.id
-            },
-            include: {
-              gig: { select: { id: true, title: true, date: true } },
-              createdBy: { select: USER_SELECT_BRIEF }
-            }
-          });
-
-          io.to(`workspace:${existingGig.workspaceId}`).emit('kitty:transaction:created', transaction);
-        }
-      } catch (kittyError) {
-        console.error('Auto-create kitty transaction error:', kittyError);
-        // Don't fail the gig completion if kitty transaction fails
-      }
-    }
+    // Record the gig's pay in the band kitty
+    await syncGigKittyTransaction(io, updatedGig, req.user.id, { createIfMissing: true });
 
     res.json(updatedGig);
   } catch (error) {
@@ -2704,6 +2673,67 @@ async function resolveCommentAudience(gig) {
 // gig:created / gig:updated carry the full gig (title, venue, pay, notes...).
 // A personal event must only reach its creator + admins, same audience as
 // its comments.
+// The band kitty carries one transaction per completed gig, linked by gigId.
+// Positive pay is income (GIG_PAY); negative pay is money the band paid to
+// play (pay-to-play / noruma) and is recorded as an EXPENSE; zero or no pay
+// means no entry. Never throws: the kitty is secondary to the gig save.
+async function syncGigKittyTransaction(io, gig, userId, { createIfMissing }) {
+  try {
+    const pay = Number(gig.pay) || 0;
+    const existing = await prisma.kittyTransaction.findFirst({ where: { gigId: gig.id } });
+    const room = `workspace:${gig.workspaceId}`;
+
+    if (pay === 0) {
+      if (existing) {
+        await prisma.kittyTransaction.delete({ where: { id: existing.id } });
+        io.to(room).emit('kitty:transaction:deleted', { transactionId: existing.id });
+      }
+      return;
+    }
+
+    const data = {
+      type: pay > 0 ? 'GIG_PAY' : 'EXPENSE',
+      amount: Math.abs(pay),
+      description: `Gig: ${gig.title}`,
+      date: gig.date
+    };
+    const include = {
+      gig: { select: { id: true, title: true, date: true } },
+      createdBy: { select: USER_SELECT_BRIEF }
+    };
+
+    if (existing) {
+      const unchanged = existing.type === data.type
+        && Number(existing.amount) === data.amount
+        && existing.description === data.description
+        && new Date(existing.date).getTime() === new Date(data.date).getTime();
+      if (unchanged) return;
+      const transaction = await prisma.kittyTransaction.update({
+        where: { id: existing.id },
+        // A category only means something on an expense.
+        data: { ...data, ...(data.type !== 'EXPENSE' && { category: null }) },
+        include
+      });
+      io.to(room).emit('kitty:transaction:updated', transaction);
+      return;
+    }
+
+    if (!createIfMissing) return;
+
+    let kitty = await prisma.bandKitty.findUnique({ where: { workspaceId: gig.workspaceId } });
+    if (!kitty) {
+      kitty = await prisma.bandKitty.create({ data: { workspaceId: gig.workspaceId } });
+    }
+    const transaction = await prisma.kittyTransaction.create({
+      data: { ...data, kittyId: kitty.id, gigId: gig.id, createdById: userId },
+      include
+    });
+    io.to(room).emit('kitty:transaction:created', transaction);
+  } catch (err) {
+    console.error('Sync gig kitty transaction error:', err);
+  }
+}
+
 async function emitGigEvent(io, event, gig) {
   const audience = await resolveCommentAudience(gig);
   emitCommentEvent(io, event, gig, gig, audience);

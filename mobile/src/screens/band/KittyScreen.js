@@ -292,7 +292,6 @@ export default function KittyScreen({ navigation, route }) {
   }, [workspaceId, settingsCurrency, settingsBalance, loadData]);
 
   const handleLongPress = useCallback((tx) => {
-    if (tx.gigId) return; // Can't edit gig-linked transactions
     const canEdit = tx.createdById === user?.id || isAdmin;
     if (!canEdit) return;
     setSelectedTx(tx);
@@ -331,11 +330,11 @@ export default function KittyScreen({ navigation, route }) {
     }
     const info = getTypeInfo(item.type);
     const isExpense = item.type === 'EXPENSE';
-    // Mirrors handleLongPress's own guard — gig-linked transactions and ones
-    // this user didn't create (unless admin) silently no-op on long press,
+    // Mirrors handleLongPress's own guard — transactions this user didn't
+    // create (unless admin) silently no-op on long press,
     // so don't tell VoiceOver/long-press users an action is available when
     // it isn't.
-    const canEditTx = !item.gigId && (item.createdById === user?.id || isAdmin);
+    const canEditTx = item.createdById === user?.id || isAdmin;
     return (
       <PressableRow
         style={[styles.txCard, { backgroundColor: colors.bgSecondary }]}
@@ -590,8 +589,11 @@ export default function KittyScreen({ navigation, route }) {
       <ActionSheet
         visible={showActions}
         title={selectedTx?.description}
+        // A gig-linked entry follows the gig's fee, so it can be deleted but
+        // not edited here.
+        message={selectedTx?.gigId ? 'Linked to a gig. To change the amount, edit the fee on the gig.' : undefined}
         actions={[
-          {
+          ...(selectedTx?.gigId ? [] : [{
             label: 'Edit',
             onPress: () => {
               setShowActions(false);
@@ -603,7 +605,7 @@ export default function KittyScreen({ navigation, route }) {
               setShowForm(true);
               setSelectedTx(null);
             },
-          },
+          }]),
           { label: 'Delete', destructive: true, onPress: handleDeleteTransaction },
         ]}
         onClose={() => { setShowActions(false); setSelectedTx(null); }}

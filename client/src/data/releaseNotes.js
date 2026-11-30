@@ -16,6 +16,14 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.84',
+    date: '2026-11-30',
+    items: [
+      { kind: 'fixed', text: 'Band Kitty: changing the fee on a completed gig updates its kitty entry, and a negative fee is recorded as an expense.' },
+      { kind: 'fixed', text: 'Band Kitty: entries linked to a gig can be deleted.' },
+    ],
+  },
+  {
     version: '1.07.83',
     date: '2026-11-28',
     items: [
