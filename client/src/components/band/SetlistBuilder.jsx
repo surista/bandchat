@@ -27,6 +27,16 @@ import { formatDuration } from '../../utils/formatDuration';
 import { computeSetlistDuration, computeSetDuration, formatSetlistDuration, getItemActualDuration, MC_DEFAULT_DURATION_SECS, formatTime12h, addMinutesToTime, isEncoreMarker, ENCORE_LABEL, ENCORE_DISPLAY } from '../../utils/setlistDuration';
 import SongForm from './SongForm';
 
+// 1-based row number shown beside an item: its position among the rows of
+// its list, not counting encore dividers.
+function rowNumber(items, index) {
+  let n = 0;
+  for (let i = 0; i <= index; i++) {
+    if (!isEncoreMarker(items[i])) n++;
+  }
+  return n;
+}
+
 // Helper to split items into sets based on SET_BREAK markers
 function splitIntoSets(items) {
   const sets = [];
@@ -126,7 +136,7 @@ function McDurationSelect({ item, onChange }) {
   );
 }
 
-function SortableItem({ item, index, totalItems, onRemove, onMove, getSongDisplayName, useShortNames, formatDuration, onItemDurationChange, onSongClick, userNote, onSaveNote }) {
+function SortableItem({ item, index, displayNumber, totalItems, onRemove, onMove, getSongDisplayName, useShortNames, formatDuration, onItemDurationChange, onSongClick, userNote, onSaveNote }) {
   const {
     attributes,
     listeners,
@@ -185,7 +195,9 @@ function SortableItem({ item, index, totalItems, onRemove, onMove, getSongDispla
           <span className="text-[var(--color-text-muted)] select-none">⋮⋮</span>
         </div>
 
-        <span className="text-[var(--color-text-muted)] w-6 text-right">{index + 1}.</span>
+        {/* The encore divider is not an entry: it gets no number, and the
+            rows after it carry on counting as if it weren't there. */}
+        <span className="text-[var(--color-text-muted)] w-6 text-right">{isEncoreMarker(item) ? '' : `${displayNumber}.`}</span>
 
         {item.type === 'SET_BREAK' ? (
           <div className="flex-1 min-w-0 flex items-center gap-3">
@@ -364,6 +376,7 @@ function SetColumn({
                   <SetColumnItem
                     key={item.id}
                     item={item}
+                    displayNumber={rowNumber(set.items, localIndex)}
                     localIndex={localIndex}
                     totalItems={set.items.length}
                     globalIndex={globalIndex}
@@ -406,6 +419,7 @@ function SetColumn({
 function SetColumnItem({
   item,
   localIndex,
+  displayNumber,
   totalItems,
   globalIndex,
   onRemove,
@@ -472,7 +486,7 @@ function SetColumnItem({
           <span className="text-[var(--color-text-muted)] select-none text-sm">⋮⋮</span>
         </div>
 
-        <span className="text-[var(--color-text-muted)] w-5 text-right text-sm">{localIndex + 1}.</span>
+        <span className="text-[var(--color-text-muted)] w-5 text-right text-sm">{isEncoreMarker(item) ? '' : `${displayNumber}.`}</span>
 
         {isEncoreMarker(item) ? (
           <div className="flex-1 min-w-0 text-center text-purple-300 italic text-sm font-medium">{ENCORE_DISPLAY}</div>
@@ -1195,6 +1209,7 @@ function SetlistBuilder({ setlist, allSongs, workspaceName, transitionPaddingSec
                         key={item.id}
                         item={item}
                         index={index}
+                        displayNumber={rowNumber(setlistItems, index)}
                         totalItems={setlistItems.length}
                         onRemove={handleRemoveItem}
                         onMove={moveItem}

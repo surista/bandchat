@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.91] - 2026-12-01
+
+Verified by the web build and mobile lint; not exercised in a browser or on a device.
+
+### Fixed
+
+- **The Encore divider is no longer numbered like a song.** In the web setlist builder and the pinned-setlist banner (web + mobile) the `~ Encore ~` line took a row number, so it read as entry 7 and pushed the songs after it to 8, 9. It now has no number and the rows after it continue the count. `client/src/components/band/SetlistBuilder.jsx`, `client/src/components/channels/ChannelView.jsx`, `mobile/src/screens/workspace/ChannelScreen.js`.
+
 ## [1.07.90] - 2026-12-01
 
 Verified by the web build, mobile lint and the unit tests on both platforms; not exercised in a browser or on a device.

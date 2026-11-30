@@ -1425,6 +1425,13 @@ export default function ChannelScreen({ navigation, route }) {
                         <View key={ss.id} style={[styles.setlistBreak, { borderTopColor: colors.border }]} />
                       );
                     }
+                    // The encore divider is not an entry: no number, and the
+                    // songs after it carry on counting.
+                    if (isEncoreMarker(ss)) {
+                      return (
+                        <Text key={ss.id} style={[styles.setlistMcText, styles.setlistEncoreText, { color: colors.badgeMc }]} maxFontSizeMultiplier={1.2}>{ENCORE_DISPLAY}</Text>
+                      );
+                    }
                     songIndex++;
                     const showSetHeader = hasSetBreaks && songIndex === 1;
                     return (
@@ -1436,9 +1443,7 @@ export default function ChannelScreen({ navigation, route }) {
                         )}
                         <View style={styles.setlistSongRow}>
                           <Text style={[styles.setlistSongIndex, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>{songIndex}</Text>
-                          {isEncoreMarker(ss) ? (
-                            <Text style={[styles.setlistMcText, { color: colors.badgeMc }]} maxFontSizeMultiplier={1.2}>{ENCORE_DISPLAY}</Text>
-                          ) : ss.type === 'MC' ? (
+                          {ss.type === 'MC' ? (
                             <Text style={[styles.setlistMcText, { color: colors.badgeMc }]} maxFontSizeMultiplier={1.2}>{ss.label || 'MC Break'}</Text>
                           ) : ss.song ? (
                             <View style={styles.setlistSongInfo}>
@@ -1982,6 +1987,7 @@ const styles = StyleSheet.create({
     width: 20,
     textAlign: 'right',
   },
+  setlistEncoreText: { textAlign: 'center', paddingVertical: 4 },
   setlistMcText: {
     fontStyle: 'italic',
     fontSize: 13,

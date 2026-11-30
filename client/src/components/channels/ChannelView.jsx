@@ -1268,6 +1268,13 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
                           <div key={ss.id} className="my-2 border-t border-[var(--color-border)]" />
                         );
                       }
+                      // The encore divider is not an entry: no number, and the
+                      // songs after it carry on counting.
+                      if (isEncoreMarker(ss)) {
+                        return (
+                          <div key={ss.id} className="py-1 text-center text-sm text-purple-300 italic">{ENCORE_DISPLAY}</div>
+                        );
+                      }
                       songIndex++;
                       // Show "Set 1" header before the first song if there are set breaks
                       const showSetHeader = hasSetBreaks && songIndex === 1;
@@ -1280,9 +1287,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
                           )}
                           <div className="flex items-center gap-2 text-sm py-1 px-2 rounded hover:bg-[var(--color-bg-secondary)]">
                             <span className="text-[var(--color-text-muted)] w-5 text-right text-xs">{songIndex}</span>
-                            {isEncoreMarker(ss) ? (
-                              <span className="text-purple-300 italic">{ENCORE_DISPLAY}</span>
-                            ) : ss.type === 'MC' ? (
+                            {ss.type === 'MC' ? (
                               <span className="text-yellow-400 italic">{ss.label || 'MC Break'}</span>
                             ) : ss.song ? (
                               <>
