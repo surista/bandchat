@@ -49,6 +49,8 @@ model User {
   acknowledgments    AnnouncementAcknowledgment[]
   polls              Poll[]
   pollVotes          PollVote[]
+  datePolls          DatePoll[]
+  datePollResponses  DatePollResponse[]
   timelineEvents     TimelineEvent[]
   memberAchievements MemberAchievement[]
   recordings         Recording[]
@@ -152,6 +154,7 @@ model Workspace {
   contacts           Contact[]
   announcements      Announcement[]
   polls              Poll[]
+  datePolls          DatePoll[]
   timelineEvents     TimelineEvent[]
   memberAchievements MemberAchievement[]
   bandAchievements   BandAchievement[]
@@ -906,6 +909,63 @@ model PollVote {
 
   @@unique([optionId, userId])
   @@index([optionId])
+}
+
+// Scheduler - propose an event with candidate dates; members answer
+// yes / maybe / no on each date (chouseisan-style).
+model DatePoll {
+  id                 String   @id @default(uuid())
+  title              String
+  description        String?
+  isClosed           Boolean  @default(false)
+  chosenOptionId     String? // the date picked when the proposer closed it
+  workspaceId        String
+  createdById        String?
+  removedCreatorName String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  options   DatePollOption[]
+
+  @@index([workspaceId])
+  @@index([createdById])
+}
+
+model DatePollOption {
+  id       String  @id @default(uuid())
+  pollId   String
+  date     String // calendar day, YYYY-MM-DD (no timezone)
+  note     String? // optional free text, e.g. "19:00~" or "evening"
+  position Int
+
+  poll      DatePoll           @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  responses DatePollResponse[]
+
+  @@index([pollId])
+}
+
+model DatePollResponse {
+  id        String         @id @default(uuid())
+  optionId  String
+  userId    String
+  answer    DatePollAnswer
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  option DatePollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  user   User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([optionId, userId])
+  @@index([optionId])
+  @@index([userId])
+}
+
+enum DatePollAnswer {
+  YES
+  MAYBE
+  NO
 }
 
 // Band Timeline - milestones and events in band history

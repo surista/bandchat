@@ -2,6 +2,20 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.95] - 2026-12-01
+
+Verified by the web build, a mobile bundle export and `prisma validate`; not exercised in a browser or on a device. The new server tests (`server/tests/datePolls.test.js`) were written but not run (no local test database), and the schema change was not run against a database before release.
+
+### Added
+
+- **Scheduler (web + mobile), under Band → Music.** Anyone in the band can propose an event with a list of possible dates (each with an optional time/note); every member answers ○ Yes / △ Maybe / ✕ No on each date, and can change or clear an answer by tapping again. Each date shows the counts and who answered what, and the date that currently suits the most people (fewest "no", then most "yes") is marked "Best so far". The proposer is recorded and shown on the card. The proposer or a workspace admin can pick a date (which closes it and marks that date), close it without picking, reopen it, or delete it. Other members get a push notification when dates are proposed, and answers update live over Socket.IO (`datePoll:created` / `datePoll:updated` / `datePoll:deleted`).
+  - Schema: new `DatePoll`, `DatePollOption`, `DatePollResponse` models and `DatePollAnswer` enum (additive; applied by `prisma db push` on server start). Dates are stored as `YYYY-MM-DD` strings so they never shift across timezones.
+  - `server/src/routes/datePolls.js` (`/api/date-polls`), `client/src/components/band/Scheduler.jsx`, `mobile/src/screens/band/SchedulerScreen.js`, `utils/datePoll.js` (mirrored on both clients).
+
+### Changed
+
+- **Android action sheets scroll when the list is long** instead of running off the top of the screen (needed for the Scheduler's "Pick a date" list). `mobile/src/components/ActionSheet.js`.
+
 ## [1.07.94] - 2026-12-01
 
 Web only. Verified by the web build; not exercised in a browser.

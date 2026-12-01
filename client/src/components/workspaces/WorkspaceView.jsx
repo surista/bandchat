@@ -78,6 +78,7 @@ const BandMembersList = lazyRetry(() => import('../band/BandMembers/BandMembersL
 const ContactsList = lazyRetry(() => import('../band/ContactsList'));
 const AnnouncementsList = lazyRetry(() => import('../band/AnnouncementsList'));
 const PollsList = lazyRetry(() => import('../band/PollsList'));
+const Scheduler = lazyRetry(() => import('../band/Scheduler'));
 const MedleyList = lazyRetry(() => import('../band/MedleyList'));
 const BandTimeline = lazyRetry(() => import('../band/BandTimeline'));
 const Achievements = lazyRetry(() => import('../band/Achievements'));
@@ -116,6 +117,7 @@ const BAND_VIEW_TITLES = {
   contacts: 'Contacts',
   announcements: 'Announcements',
   polls: 'Polls',
+  scheduler: 'Scheduler',
   medleys: 'Medleys',
   timeline: 'Timeline',
   achievements: 'Achievements',
@@ -141,6 +143,7 @@ const BAND_VIEW_COMPONENTS = {
   contacts: ContactsList,
   announcements: AnnouncementsList,
   polls: PollsList,
+  scheduler: Scheduler,
   medleys: MedleyList,
   timeline: BandTimeline,
   achievements: Achievements,
@@ -178,6 +181,7 @@ const BAND_VIEW_EXTRA_PROPS = {
   archive: (ctx) => ({ isAdmin: ctx.isAdmin, workspace: ctx.workspace }),
   timeline: (ctx) => ({ isAdmin: ctx.isAdmin }),
   kitty: (ctx) => ({ isAdmin: ctx.isAdmin }),
+  scheduler: (ctx) => ({ isAdmin: ctx.isAdmin }),
   'all-messages': (ctx) => ({ onSelectChannel: ctx.onSelectChannel }),
   activity: (ctx) => ({ onSelectChannel: ctx.onSelectChannel }),
   venues: (ctx) => ({ workspace: ctx.workspace, isAdmin: ctx.isAdmin }),

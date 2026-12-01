@@ -423,7 +423,7 @@ function AppContent() {
         }
       } else if (data?.workspaceId && navigationRef.current) {
         // Workspace-level pushes (new gig, announcement, poll) carry no
-        // channelId — just `url: /workspace/<id>?view=calendar|announcements|polls`.
+        // channelId — just `url: /workspace/<id>?view=calendar|announcements|polls|scheduler`.
         // They used to match nothing above, so tapping them did nothing.
         let view = null;
         if (data.url) {
@@ -431,7 +431,7 @@ function AppContent() {
             view = new URL(data.url, 'https://placeholder').searchParams.get('view');
           } catch { /* malformed url, no-op */ }
         }
-        const target = { calendar: 'GigList', announcements: 'Announcements', polls: 'Polls' }[view];
+        const target = { calendar: 'GigList', announcements: 'Announcements', polls: 'Polls', scheduler: 'Scheduler' }[view];
         navigationRef.current.navigate('Workspace', { id: data.workspaceId, name: data.workspaceName || 'Workspace' });
         if (target) {
           setTimeout(() => {

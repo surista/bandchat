@@ -123,7 +123,7 @@ bandchat/
 │   └── package.json
 ├── server/                     # Express backend
 │   ├── src/
-│   │   ├── routes/             # 36 route modules
+│   │   ├── routes/             # 37 route modules
 │   │   ├── middleware/         # auth.js (JWT + role checks), rateLimit.js (per-route), requestId.js
 │   │   ├── admin/              # System admin dashboard (standalone HTML/CSS/JS, not bundled)
 │   │   ├── services/           # 10 services: backup, itunes, youtube, spotify, deezer, songbpm-scraper, slackTextConverter, slackEmojiMap, calendarConflicts, websiteDeployment
@@ -131,7 +131,7 @@ bandchat/
 │   │   ├── scripts/            # CLI utilities: import-slack, seed-test-workspace, generate-slack-mapping, etc.
 │   │   └── lib/                # 11 modules: prisma (with soft-delete middleware), storage (R2), validateUrl, validators, planLimits, revenuecat, icsParser, apiError, audit, turnstile, unreadCount
 │   ├── prisma/
-│   │   └── schema.prisma       # Database schema (57 models, 8 enums)
+│   │   └── schema.prisma       # Database schema (60 models, 9 enums)
 │   └── package.json
 ├── CLAUDE.md                   # AI assistant instructions (this file)
 ├── CHANGELOG.md                # Version history
@@ -158,7 +158,7 @@ bandchat/
 
 **Server:**
 - Express 4 / Node.js
-- Prisma ORM with PostgreSQL (57 models, 8 enums)
+- Prisma ORM with PostgreSQL (60 models, 9 enums)
 - Socket.IO (real-time messaging)
 - JWT Authentication (access tokens + httpOnly cookie refresh tokens)
 - Cloudflare R2 (file uploads via @aws-sdk/client-s3, with magic byte validation and MIME-based extensions)
@@ -170,21 +170,21 @@ bandchat/
 - JWT secret strength validation at startup
 - Socket.IO hardening (maxHttpBufferSize, payload validation, connection limiting, room eviction)
 
-### Database Schema (57 models)
+### Database Schema (60 models)
 
 **Core:** User, RefreshToken, Workspace, WorkspaceMember, Channel, ChannelGroup, ChannelMember
 **Messaging:** Message, Attachment, Reaction, ThreadRead, PinnedMessage, SavedMessage, PushSubscription, ExpoPushToken, Mention
 **Music:** Song, SongAttachment, Setlist, SetlistSong, SetlistSongNote (per-user personal annotations on a setlist song), SetlistPerformer, Medley, MedleySong, Recording
 **Gigs:** Gig, GigAttendee, GigSetlist, GigMedia, GigSong, GigComment, GigChannelPost (tentative-gig announcement cards)
 **People:** BandMember, InstrumentStint, MemberAvailability, Contact, BlockedUser, Venue
-**Community:** Announcement, AnnouncementAcknowledgment, Poll, PollOption, PollVote, TimelineEvent
+**Community:** Announcement, AnnouncementAcknowledgment, Poll, PollOption, PollVote, DatePoll, DatePollOption, DatePollResponse (Scheduler), TimelineEvent
 **Achievements:** Achievement, MemberAchievement, BandAchievement
 **Finance:** BandKitty, KittyTransaction
 **Stage Plots:** StagePlot
 **Website:** SongRequest, ContactSubmission, WebsiteApiToken, BookingRequest
 **Platform:** AuditLog, Report, PracticeSession
 
-**Enums:** Role, AttachmentType, SetlistItemType, GigType, GigStatus, AttendeeStatus, AvailabilityStatus, KittyTransactionType
+**Enums:** Role, AttachmentType, SetlistItemType, GigType, GigStatus, AttendeeStatus, AvailabilityStatus, KittyTransactionType, DatePollAnswer
 
 ### Key Features
 - Real-time messaging with channels, DMs, threads (optional "expand replies inline"), reactions, voice messages, and saved messages (bookmarks)
@@ -202,6 +202,7 @@ bandchat/
 - Practice tracker with streaks and timezone-aware calculations
 - Band member timeline, availability, and achievements
 - Band kitty (shared finances), contacts, announcements (with expiry), polls
+- Scheduler (Band → Music): propose an event with candidate dates, members answer yes/maybe/no per date, proposer or admin picks the date (`/api/date-polls`, `Scheduler.jsx` / `SchedulerScreen.js`, shared helpers mirrored in `utils/datePoll.js`)
 - Slack workspace import (channels, messages, threads, reactions, gigs)
 - Push notifications, 20+ themes, dark/light mode, system theme sync
 - Soft-delete for users and workspaces (30-day grace period, admin restore/purge)
@@ -211,8 +212,8 @@ bandchat/
 - System admin dashboard with paginated user/workspace management (last-login column, bulk soft-delete), storage, backups, and deleted items
 - Cloudflare Turnstile CAPTCHA on signup (web + mobile)
 
-### Server Routes (36 modules)
-achievements, admin, announcements, auth, availability, bandMembers, blocks, bookingRequests, channelGroups, channels, contacts, gigs, kitty, linkPreview, medleys, messages, polls, practice, preferences, push, recordings, reports, setlists, shows, slackImport, songs, stagePlots, subscriptions, suggestions, sync, timeline, uploads, venues, website, workspaceImport, workspaces
+### Server Routes (37 modules)
+achievements, admin, announcements, auth, availability, bandMembers, blocks, bookingRequests, channelGroups, channels, contacts, datePolls, gigs, kitty, linkPreview, medleys, messages, polls, practice, preferences, push, recordings, reports, setlists, shows, slackImport, songs, stagePlots, subscriptions, suggestions, sync, timeline, uploads, venues, website, workspaceImport, workspaces
 
 ### Server Background Jobs
 - **Token cleanup** — Expired refresh tokens purged every hour

@@ -1511,6 +1511,45 @@ class ApiService {
     });
   }
 
+  // Scheduler (date polls)
+  async getDatePolls(workspaceId, options = {}) {
+    return this.request(`/date-polls/workspace/${workspaceId}${options.includeClosed ? '?includeClosed=true' : ''}`);
+  }
+
+  async createDatePoll(workspaceId, data) {
+    return this.request(`/date-polls/workspace/${workspaceId}`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  // responses: { [optionId]: 'YES' | 'MAYBE' | 'NO' | null }
+  async respondDatePoll(pollId, responses) {
+    return this.request(`/date-polls/${pollId}/responses`, {
+      method: 'PUT',
+      body: JSON.stringify({ responses })
+    });
+  }
+
+  async closeDatePoll(pollId, chosenOptionId = null) {
+    return this.request(`/date-polls/${pollId}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ chosenOptionId })
+    });
+  }
+
+  async reopenDatePoll(pollId) {
+    return this.request(`/date-polls/${pollId}/reopen`, {
+      method: 'POST'
+    });
+  }
+
+  async deleteDatePoll(pollId) {
+    return this.request(`/date-polls/${pollId}`, {
+      method: 'DELETE'
+    });
+  }
+
   // Polls
   async getPolls(workspaceId, options = {}) {
     const params = new URLSearchParams();

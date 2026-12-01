@@ -24,6 +24,7 @@ import availabilityRoutes from './routes/availability.js';
 import contactRoutes from './routes/contacts.js';
 import announcementRoutes from './routes/announcements.js';
 import pollRoutes from './routes/polls.js';
+import datePollRoutes from './routes/datePolls.js';
 import medleyRoutes from './routes/medleys.js';
 import timelineRoutes from './routes/timeline.js';
 import achievementRoutes from './routes/achievements.js';
@@ -163,6 +164,7 @@ export function createApp() {
   app.use('/api/contacts', contactRoutes);
   app.use('/api/announcements', announcementRoutes);
   app.use('/api/polls', pollRoutes);
+  app.use('/api/date-polls', datePollRoutes);
   app.use('/api/medleys', medleyRoutes);
   app.use('/api/timeline', timelineRoutes);
   app.use('/api/achievements', achievementRoutes);

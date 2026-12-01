@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from 'react';
-import { View, Text, Modal, Pressable, StyleSheet, Platform, ActionSheetIOS } from 'react-native';
+import { View, Text, Modal, Pressable, ScrollView, StyleSheet, Platform, ActionSheetIOS } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import PressableRow from './PressableRow';
@@ -56,11 +56,14 @@ function ActionSheet({ visible, title, message, actions, onClose }) {
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
           {title ? <Text style={[styles.title, { color: colors.textPrimary }, message ? styles.titleWithMessage : null]} numberOfLines={1}>{title}</Text> : null}
           {message ? <Text style={[styles.message, { color: colors.textSecondary }]}>{message}</Text> : null}
+          {/* Long lists (e.g. the Scheduler's dates) scroll instead of running off-screen. */}
+          <ScrollView style={styles.actions} bounces={false}>
           {actions.map((action, i) => (
             <PressableRow key={i} style={styles.actionItem} onPress={() => { onClose?.(); action.onPress?.(); }} accessibilityRole="button" accessibilityLabel={action.label}>
               <Text style={[styles.actionText, { color: action.destructive ? colors.error : colors.textPrimary }]}>{action.label}</Text>
             </PressableRow>
           ))}
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
@@ -69,7 +72,8 @@ function ActionSheet({ visible, title, message, actions, onClose }) {
 export default memo(ActionSheet);
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 8, maxWidth: 500, alignSelf: 'center', width: '100%' },
+  sheet: { borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 8, maxWidth: 500, alignSelf: 'center', width: '100%', maxHeight: '85%' },
+  actions: { flexGrow: 0, flexShrink: 1 },
   handle: { width: 36, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 12 },
   title: { fontSize: 15, fontWeight: '600', paddingHorizontal: 20, paddingBottom: 12, textAlign: 'center' },
   titleWithMessage: { paddingBottom: 4 },

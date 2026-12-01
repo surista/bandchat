@@ -1207,6 +1207,7 @@ function Sidebar({
                   { id: 'medleys', label: 'Medleys', icon: '🎶' },
                   { id: 'recordings', label: 'Recordings', icon: '🎙️' },
                   { id: 'practice', label: 'Practice', icon: '🎯' },
+                  { id: 'scheduler', label: 'Scheduler', icon: '🗓️' },
                   { id: 'suggestions', label: 'Song Intelligence', icon: '💡' },
                   { id: 'analyzer', label: 'Audio Analyzer', icon: '🔊' },
                 ]

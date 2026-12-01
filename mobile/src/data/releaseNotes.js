@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.95',
+    date: '2026-12-01',
+    items: [
+      { kind: 'added', text: 'Scheduler (Band → Music): propose an event with a few possible dates, and everyone answers yes, maybe or no on each one. Whoever proposed it can then pick the date.' },
+    ],
+  },
+  {
     version: '1.07.94',
     date: '2026-12-01',
     items: [

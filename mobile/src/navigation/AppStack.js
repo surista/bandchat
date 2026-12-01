@@ -22,6 +22,7 @@ import VenuesScreen from '../screens/band/VenuesScreen';
 import VenueDetailScreen from '../screens/band/VenueDetailScreen';
 import AnnouncementsScreen from '../screens/band/AnnouncementsScreen';
 import PollsScreen from '../screens/band/PollsScreen';
+import SchedulerScreen from '../screens/band/SchedulerScreen';
 import MedleyListScreen from '../screens/band/MedleyListScreen';
 import MedleyDetailScreen from '../screens/band/MedleyDetailScreen';
 import RecordingListScreen from '../screens/band/RecordingListScreen';
@@ -143,6 +144,7 @@ export default function AppStack() {
       <Stack.Screen name="VenueDetail" component={VenueDetailScreen} options={{ title: 'Venue' }} />
       <Stack.Screen name="Announcements" component={AnnouncementsScreen} options={{ title: 'Announcements', ...iosLargeTitle }} />
       <Stack.Screen name="Polls" component={PollsScreen} options={{ title: 'Polls', ...iosLargeTitle }} />
+      <Stack.Screen name="Scheduler" component={SchedulerScreen} options={{ title: 'Scheduler', ...iosLargeTitle }} />
       <Stack.Screen name="MedleyList" component={MedleyListScreen} options={{ title: 'Medleys', ...iosLargeTitle }} />
       <Stack.Screen name="MedleyDetail" component={MedleyDetailScreen} options={{ title: 'Medley' }} />
       <Stack.Screen name="RecordingList" component={RecordingListScreen} options={{ title: 'Recordings', ...iosLargeTitle }} />
