@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.02',
+    date: '2026-12-01',
+    items: [
+      { kind: 'fixed', text: 'Band website: gig stats now show the right longest set and running times (they were all showing 0 minutes). Press Sync to update your site.' },
+    ],
+  },
+  {
     version: '1.08.01',
     date: '2026-12-01',
     items: [

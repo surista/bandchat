@@ -640,7 +640,9 @@ router.get('/api/:workspaceId/data', async (req, res) => {
               label: true,
               duration: true,
               song: {
-                select: { id: true, title: true, artist: true },
+                // duration + key feed the site's per-set running times and
+                // gig stats; without duration every set totalled 0 minutes.
+                select: { id: true, title: true, artist: true, duration: true, key: true },
               },
             },
             orderBy: { position: 'asc' },

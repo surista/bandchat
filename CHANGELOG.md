@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.02] - 2026-12-01
+
+Server-only change. The route module loads; not checked against a deployed band site.
+
+### Fixed
+
+- **Band website: gig stats showed the wrong "Longest Set" with "0m".** The website feed sent each setlist song without its duration, so every set totalled 0 minutes and the site picked the last set as the "longest" (e.g. "Set 3 — 8 songs, 0m" when Set 2 had twice as many). The feed now includes each setlist song's duration and key, which also brings back the per-set running times, the Duration card and the longest/shortest-song stats. Press **Sync** to rebuild a site. Website template v1.3.4 additionally falls back to song count when times are missing. `server/src/routes/website.js`.
+
 ## [1.08.01] - 2026-12-01
 
 Server-only change. The route modules load; the new tests (`server/tests/gigSetlistSync.test.js`) were written but not run (no local test database). Existing mismatches are not repaired — see below.
