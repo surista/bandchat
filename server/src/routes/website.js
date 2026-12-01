@@ -3,6 +3,7 @@ import { Resend } from 'resend';
 import { authenticate, isWorkspaceMember, isWorkspaceAdmin } from '../middleware/auth.js';
 import { deployLimiter, publicFormLimiter } from '../middleware/rateLimit.js';
 import prisma from '../lib/prisma.js';
+import { gigIdsOfSetlist } from '../lib/gigSetlistSync.js';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
@@ -647,6 +648,9 @@ router.get('/api/:workspaceId/data', async (req, res) => {
           // Internal (stripped below): an auto-created setlist's name is
           // derived from the gig title, sometimes with a date suffix.
           isAutoCreated: true,
+          // Internal (stripped below): which gigs use this setlist.
+          gigs: { select: { id: true } },
+          gigSetlists: { select: { gigId: true } },
           // "Who Played" from the Gig Archive.
           performers: {
             select: {
@@ -751,12 +755,16 @@ router.get('/api/:workspaceId/data', async (req, res) => {
       // (Title only when there is a single, hand-named setlist — with several,
       // their names are per-set labels, and an auto-created one is just the
       // gig title, possibly with a date suffix.)
-      const title = (linked.length === 1 && !linked[0].isAutoCreated && linked[0].name?.trim()) || g.title;
-      const venue = linked.find((sl) => sl.venue?.trim())?.venue || g.venue;
+      //
+      // Only a setlist that belongs to this gig alone can speak for it: one
+      // reused across several gigs has a single name/venue for all of them.
+      const own = linked.filter((sl) => gigIdsOfSetlist(sl).every((id) => id === g.id));
+      const title = (linked.length === 1 && own.length === 1 && !own[0].isAutoCreated && own[0].name?.trim()) || g.title;
+      const venue = own.find((sl) => sl.venue?.trim())?.venue || g.venue;
       return { ...g, title, venue, posterUrl: firstImage?.url || null, attendees };
     });
 
-    const publicSetlists = setlists.map(({ isAutoCreated, ...sl }) => ({
+    const publicSetlists = setlists.map(({ isAutoCreated, gigs: _gigs, gigSetlists: _gigSetlists, ...sl }) => ({
       ...sl,
       performers: sl.performers.map(({ bandMember: m }) => ({
         bandMember: { id: m.id, name: m.name, imageUrl: m.imageUrl },

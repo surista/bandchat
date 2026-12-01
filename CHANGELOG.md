@@ -2,6 +2,15 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.01] - 2026-12-01
+
+Server-only change. The route modules load; the new tests (`server/tests/gigSetlistSync.test.js`) were written but not run (no local test database). Existing mismatches are not repaired — see below.
+
+### Fixed
+
+- **Calendar and Gig Archive no longer drift apart.** A gig's venue, date and name are stored on both the Calendar event and its setlist (which is what the Gig Archive shows). They were copied once when the setlist was created and never again, so editing one left the other stale. Now an edit to either is carried over to the other: changing the Calendar event's venue/date/title updates its setlist, and changing a setlist's venue or name updates its Calendar event. Names are only carried over when the two matched beforehand (a hand-picked setlist name is kept), the setlist's date is only moved if it already had one, and a setlist reused by several gigs is left alone since it has no single venue. Existing records that already disagree are **not** changed automatically (there is no way to tell which side is newer) — editing either side once brings the pair back in step. `server/src/lib/gigSetlistSync.js`, `server/src/routes/gigs.js`, `server/src/routes/setlists.js`.
+- **Website feed: a setlist reused by several gigs no longer lends its name/venue to all of them.** Follow-up to 1.07.99 — the Gig Archive's title and venue are now used only when the setlist belongs to that gig alone. `server/src/routes/website.js`.
+
 ## [1.08.00] - 2026-12-01
 
 Server-only change. The module loads and the file comparison was dry-run (read-only) against the real template and one band site repo, where it selected exactly the 5 changed files out of 91; the upgrade itself was not run end to end.

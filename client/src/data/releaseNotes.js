@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.01',
+    date: '2026-12-01',
+    items: [
+      { kind: 'fixed', text: 'Calendar and Gig Archive now stay in step: changing a gig\'s venue, date or name in one updates the other.' },
+    ],
+  },
+  {
     version: '1.08.00',
     date: '2026-12-01',
     items: [

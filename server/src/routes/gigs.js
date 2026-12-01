@@ -10,6 +10,7 @@ import { parseICS, parseICSMultiple } from '../lib/icsParser.js';
 import { isAllowedUploadUrl } from '../lib/validateUrl.js';
 import { getPlanLimits } from '../lib/planLimits.js';
 import { triggerWebsiteSync } from '../services/websiteDeployment.js';
+import { syncSetlistsFromGig } from '../lib/gigSetlistSync.js';
 import { sendPushToUser } from './push.js';
 import { logAudit } from '../lib/audit.js';
 import { getConflictsForUser, getAffectedWorkspaceIds } from '../services/calendarConflicts.js';
@@ -1415,6 +1416,10 @@ router.put('/:gigId', authenticate, async (req, res) => {
         }
       }
     });
+
+    // The Gig Archive shows the setlist's venue/date/name, so carry an edit
+    // made here over to it — otherwise the two drift apart.
+    await syncSetlistsFromGig(existingGig, gig);
 
     const io = req.app.get('io');
     await emitGigEvent(io, 'gig:updated', gig);

@@ -4,6 +4,7 @@ import { apiLimiter } from '../middleware/rateLimit.js';
 import prisma, { USER_SELECT_BRIEF } from '../lib/prisma.js';
 import { getPlanLimits } from '../lib/planLimits.js';
 import { triggerWebsiteSync } from '../services/websiteDeployment.js';
+import { syncGigFromSetlist } from '../lib/gigSetlistSync.js';
 import { logAudit } from '../lib/audit.js';
 import { idsBelongToWorkspace } from '../lib/workspaceScope.js';
 import { checkText, TEXT_LIMITS } from '../lib/validators.js';
@@ -251,6 +252,10 @@ router.put('/:setlistId', authenticate, async (req, res) => {
         }
       }
     });
+
+    // Carry a venue/name change over to the gig (the Calendar event) so the
+    // Calendar and the Gig Archive can't disagree.
+    await syncGigFromSetlist(existing, setlist);
 
     const io = req.app.get('io');
     io.to(`workspace:${setlist.workspaceId}`).emit('setlist:updated', setlist);
