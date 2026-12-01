@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { formatDistanceToNow, addDays, parseISO, isValid } from 'date-fns';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
@@ -358,12 +358,22 @@ function DatePollForm({ poll = null, onSave, onClose }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const today = toDayString(new Date());
+  const bodyRef = useRef(null);
+  const scrollToEndRef = useRef(false);
+
+  // After "+ Add date", bring the new row into view.
+  useEffect(() => {
+    if (!scrollToEndRef.current) return;
+    scrollToEndRef.current = false;
+    bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' });
+  }, [rows.length]);
 
   const updateRow = (index, patch) => {
     setRows(prev => prev.map((row, i) => i === index ? { ...row, ...patch } : row));
   };
 
   const addRow = () => {
+    scrollToEndRef.current = true;
     setRows(prev => {
       if (prev.length >= MAX_DATES) return prev;
       // Default the new row to the day after the last date entered.
@@ -399,19 +409,22 @@ function DatePollForm({ poll = null, onSave, onClose }) {
     } catch (err) {
       setError(err.message || 'Failed to save');
       setLoading(false);
+      bodyRef.current?.scrollTo({ top: 0 });
     }
   };
 
   return (
-    <Modal isOpen={true} onClose={onClose} title={isEdit ? 'Edit' : 'Propose Dates'} maxWidth="max-w-lg">
-      <div className="modal-body">
+    <Modal isOpen={true} onClose={onClose} title={isEdit ? 'Edit' : 'Propose Dates'} maxWidth="max-w-lg" className="flex flex-col">
+      {/* The fields scroll; Cancel/Save stay pinned below them, so a long list
+          of dates can never push the buttons off screen. */}
+      <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+        <div ref={bodyRef} className="modal-body flex-1 min-h-0 overflow-y-auto space-y-4">
         {error && (
-          <div role="alert" className="bg-red-900/50 border border-red-500 text-red-200 px-4 py-2 rounded-lg mb-4">
+          <div role="alert" className="bg-red-900/50 border border-red-500 text-red-200 px-4 py-2 rounded-lg">
             {error}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="modal-label" htmlFor="date-poll-title">What is it? <span className="text-red-400">*</span></label>
             <input
@@ -486,8 +499,9 @@ function DatePollForm({ poll = null, onSave, onClose }) {
               </p>
             )}
           </div>
+        </div>
 
-          <div className="flex gap-2 justify-end pt-4 border-t border-[var(--color-border)]">
+          <div className="flex gap-2 justify-end p-4 border-t border-[var(--color-border)] flex-shrink-0">
             <button type="button" onClick={onClose} className="btn btn-secondary">
               Cancel
             </button>
@@ -499,8 +513,7 @@ function DatePollForm({ poll = null, onSave, onClose }) {
               {loading ? 'Saving...' : isEdit ? 'Save' : 'Propose'}
             </button>
           </div>
-        </form>
-      </div>
+      </form>
     </Modal>
   );
 }

@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.98] - 2026-12-01
+
+Verified by the web build and lint; not exercised in a browser.
+
+### Fixed
+
+- **Scheduler: Save could be pushed off screen (web).** Adding many dates to the Propose/Edit form grew the dialog past the bottom of the window with no way to scroll, so the only way out was to close it and lose the dates. The fields now scroll inside the dialog while Cancel/Save stay pinned at the bottom, and adding a date scrolls the new row into view. The Create Poll dialog had the same problem with many options and now scrolls too. Mobile was not affected (its buttons already sit outside the scrolling area). `client/src/components/band/Scheduler.jsx`, `client/src/components/band/PollsList.jsx`.
+
 ## [1.07.97] - 2026-12-01
 
 Verified by the web build, a mobile bundle export and lint; not exercised in a browser or on a device. Server tests not run (no local test database).

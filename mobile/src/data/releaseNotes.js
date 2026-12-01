@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.98',
+    date: '2026-12-01',
+    items: [
+      { kind: 'fixed', text: 'Scheduler (web): adding lots of dates no longer pushes the Save button off the screen — the dates scroll and the buttons stay put.' },
+    ],
+  },
+  {
     version: '1.07.97',
     date: '2026-12-01',
     items: [
