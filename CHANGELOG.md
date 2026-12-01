@@ -2,6 +2,18 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.00] - 2026-12-01
+
+Server-only change. The module loads and the file comparison was dry-run (read-only) against the real template and one band site repo, where it selected exactly the 5 changed files out of 91; the upgrade itself was not run end to end.
+
+### Fixed
+
+- **Website: "Upgrade Template" failed with "Cannot set property body of #<_Response> which has only a getter".** The upgrade looked for the template's `master` branch and, when that didn't exist, tried to patch the failed response with the `main` one's body — which throws, so the upgrade had never worked for a template on `main`. It now simply tries `main` then `master`. `server/src/services/websiteDeployment.js`.
+
+### Changed
+
+- **Template upgrades only touch changed files.** The upgrade now reads the site repo's file list once and skips files whose content hash already matches the template, instead of downloading both copies of every template file (two GitHub requests per file, ~180 for the current template). Nested file paths are also encoded per segment for the GitHub Contents API.
+
 ## [1.07.99] - 2026-12-01
 
 Server-only change. The route module loads; the new test in `server/tests/website.test.js` was written but not run (no local test database), and the result was not checked against a deployed band site.

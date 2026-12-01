@@ -178,6 +178,11 @@ function isBandSpecific(path) {
   return BAND_SPECIFIC_PREFIXES.some(prefix => path.startsWith(prefix));
 }
 
+// Encode a repo file path for the Contents API, keeping the slashes.
+function encodeRepoPath(path) {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
 /**
  * Pull the latest template source into a band's existing repo.
  *
@@ -197,23 +202,21 @@ export async function upgradeTemplate(bandRepoName) {
   const owner = WEBSITE_GITHUB_ORG;
 
   // 1. Get the template repo's HEAD tree (recursive — every file at HEAD).
-  const refRes = await fetch(
-    `https://api.github.com/repos/${owner}/${WEBSITE_TEMPLATE_REPO}/git/refs/heads/master`,
-    { headers: githubHeaders() }
-  );
-  if (!refRes.ok) {
-    // Some template repos use 'main' instead of 'master'
-    const mainRes = await fetch(
-      `https://api.github.com/repos/${owner}/${WEBSITE_TEMPLATE_REPO}/git/refs/heads/main`,
+  // Template repos use either 'main' or 'master'. (This used to patch the
+  // failed 'master' Response with the 'main' one's body, which throws —
+  // Response.body is read-only — so upgrades never worked for a 'main' repo.)
+  let refData = null;
+  for (const branch of ['main', 'master']) {
+    const refRes = await fetch(
+      `https://api.github.com/repos/${owner}/${WEBSITE_TEMPLATE_REPO}/git/refs/heads/${branch}`,
       { headers: githubHeaders() }
     );
-    if (!mainRes.ok) {
-      throw new Error('Could not resolve template repo HEAD ref (tried master + main)');
+    if (refRes.ok) {
+      refData = await refRes.json();
+      break;
     }
-    refRes.body = mainRes.body;
-    Object.assign(refRes, { ok: true });
   }
-  const refData = refRes.ok ? await refRes.json() : null;
+  if (!refData) throw new Error('Could not resolve template repo HEAD ref (tried main + master)');
   const headSha = refData?.object?.sha;
   if (!headSha) throw new Error('Template repo HEAD ref returned no SHA');
 
@@ -240,15 +243,51 @@ export async function upgradeTemplate(bandRepoName) {
   // 2. Filter to copyable files (template source only; skip band-specific).
   const filesToCopy = tree.filter(item => item.type === 'blob' && !isBandSpecific(item.path));
 
-  // 3. For each, fetch content from template and write to band repo. We use
-  // the Contents API per-file (one PUT each, creates a commit) for simplicity
-  // — could batch via Git Tree API but the latency win isn't worth the
-  // complexity for ~50 files. Skip the write if content is byte-identical.
+  // 3. Write each changed file to the band repo via the Contents API (one
+  // PUT each, creates a commit). Unchanged files are skipped by SHA below.
   let filesUpdated = 0;
   let filesCreated = 0;
   let filesSkipped = 0;
 
+  // The band repo's current files, in one call. A git blob SHA is a hash of
+  // the file's content, so an equal SHA means the file is already identical —
+  // no need to download either copy. Without this the upgrade made two
+  // requests per template file even when only a handful had changed.
+  const bandShas = new Map();
+  const bandTreeRes = await fetch(
+    `https://api.github.com/repos/${owner}/${bandRepoName}/git/trees/HEAD?recursive=1`,
+    { headers: githubHeaders() }
+  );
+  if (!bandTreeRes.ok) throw new Error(`Failed to read the site's repo (${bandTreeRes.status})`);
+  const bandTree = await bandTreeRes.json();
+  for (const item of bandTree.tree || []) {
+    if (item.type === 'blob') bandShas.set(item.path, item.sha);
+  }
+
   for (const file of filesToCopy) {
+    let existingSha = bandShas.get(file.path) || null;
+    if (existingSha === file.sha) {
+      filesSkipped++;
+      continue;
+    }
+    // A truncated listing can't tell "missing" from "not listed" — ask.
+    if (!existingSha && bandTree.truncated) {
+      const existingRes = await fetch(
+        `https://api.github.com/repos/${owner}/${bandRepoName}/contents/${encodeRepoPath(file.path)}`,
+        { headers: githubHeaders() }
+      );
+      if (existingRes.ok) {
+        existingSha = (await existingRes.json()).sha;
+        if (existingSha === file.sha) {
+          filesSkipped++;
+          continue;
+        }
+      } else if (existingRes.status !== 404) {
+        console.warn(`[upgradeTemplate] failed to fetch band file ${file.path}: ${existingRes.status}`);
+        continue;
+      }
+    }
+
     // Fetch template blob (base64-encoded)
     const blobRes = await fetch(
       `https://api.github.com/repos/${owner}/${WEBSITE_TEMPLATE_REPO}/git/blobs/${file.sha}`,
@@ -259,32 +298,7 @@ export async function upgradeTemplate(bandRepoName) {
       continue;
     }
     const blob = await blobRes.json();
-    const templateContent = blob.content; // base64
-
-    // Check what (if anything) the band repo has at this path. We need the
-    // current SHA to update (PUT requires it for existing files); 404 means
-    // we'll create the file fresh.
-    const existingRes = await fetch(
-      `https://api.github.com/repos/${owner}/${bandRepoName}/contents/${encodeURIComponent(file.path)}`,
-      { headers: githubHeaders() }
-    );
-    let existingSha = null;
-    let existingContent = null;
-    if (existingRes.ok) {
-      const existing = await existingRes.json();
-      existingSha = existing.sha;
-      existingContent = existing.content?.replace(/\n/g, '');
-    } else if (existingRes.status !== 404) {
-      console.warn(`[upgradeTemplate] failed to fetch band file ${file.path}: ${existingRes.status}`);
-      continue;
-    }
-
-    // Skip if byte-identical (GitHub returns content with newlines; compare normalized).
-    const normalizedTemplate = templateContent.replace(/\n/g, '');
-    if (existingContent && existingContent === normalizedTemplate) {
-      filesSkipped++;
-      continue;
-    }
+    const normalizedTemplate = blob.content.replace(/\n/g, '');
 
     const putBody = {
       message: `Template upgrade: ${file.path}`,
@@ -293,7 +307,7 @@ export async function upgradeTemplate(bandRepoName) {
     };
 
     const putRes = await fetch(
-      `https://api.github.com/repos/${owner}/${bandRepoName}/contents/${encodeURIComponent(file.path)}`,
+      `https://api.github.com/repos/${owner}/${bandRepoName}/contents/${encodeRepoPath(file.path)}`,
       {
         method: 'PUT',
         headers: githubHeaders(),

@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.00',
+    date: '2026-12-01',
+    items: [
+      { kind: 'fixed', text: 'Band website: the "Upgrade Template" button no longer fails with an error, and upgrades are much quicker.' },
+    ],
+  },
+  {
     version: '1.07.99',
     date: '2026-12-01',
     items: [
