@@ -34,6 +34,7 @@ function Scheduler({ workspaceId, isAdmin = false }) {
   const [error, setError] = useState(null);
   const [showClosed, setShowClosed] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [editingPoll, setEditingPoll] = useState(null);
   const [deletePollId, setDeletePollId] = useState(null);
 
   const loadPolls = useCallback(async () => {
@@ -79,6 +80,11 @@ function Scheduler({ workspaceId, isAdmin = false }) {
     const created = await api.createDatePoll(workspaceId, data);
     setPolls(prev => prev.some(p => p.id === created.id) ? prev : [created, ...prev]);
     setShowForm(false);
+  };
+
+  const handleEdit = async (data) => {
+    replacePoll(await api.updateDatePoll(editingPoll.id, data));
+    setEditingPoll(null);
   };
 
   const handleAnswer = async (poll, option, answer) => {
@@ -192,6 +198,7 @@ function Scheduler({ workspaceId, isAdmin = false }) {
                 canManage={isAdmin || poll.createdBy?.id === user?.id}
                 onAnswer={(option, answer) => handleAnswer(poll, option, answer)}
                 onClose={(chosenOptionId) => handleClose(poll, chosenOptionId)}
+                onEdit={() => setEditingPoll(poll)}
                 onReopen={() => handleReopen(poll)}
                 onDelete={() => setDeletePollId(poll.id)}
               />
@@ -201,6 +208,7 @@ function Scheduler({ workspaceId, isAdmin = false }) {
       </div>
 
       {showForm && <DatePollForm onSave={handleCreate} onClose={() => setShowForm(false)} />}
+      {editingPoll && <DatePollForm poll={editingPoll} onSave={handleEdit} onClose={() => setEditingPoll(null)} />}
 
       <ConfirmDialog
         isOpen={deletePollId !== null}
@@ -215,7 +223,7 @@ function Scheduler({ workspaceId, isAdmin = false }) {
   );
 }
 
-function DatePollCard({ poll, userId, canManage, onAnswer, onClose, onReopen, onDelete }) {
+function DatePollCard({ poll, userId, canManage, onAnswer, onClose, onEdit, onReopen, onDelete }) {
   const best = poll.isClosed ? [] : bestOptionIds(poll);
   const respondents = countRespondents(poll);
   const proposer = poll.createdBy?.displayName || poll.removedCreatorName || 'Deleted User';
@@ -234,9 +242,14 @@ function DatePollCard({ poll, userId, canManage, onAnswer, onClose, onReopen, on
                 Reopen
               </button>
             ) : (
-              <button onClick={() => onClose(null)} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">
-                Close
-              </button>
+              <>
+                <button onClick={onEdit} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">
+                  Edit
+                </button>
+                <button onClick={() => onClose(null)} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">
+                  Close
+                </button>
+              </>
             )
           )}
           {canManage && (
@@ -331,10 +344,17 @@ function DatePollCard({ poll, userId, canManage, onAnswer, onClose, onReopen, on
   );
 }
 
-function DatePollForm({ onSave, onClose }) {
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [rows, setRows] = useState([{ date: '', note: '' }, { date: '', note: '' }]);
+// `poll` set = editing an existing item; rows then carry the option `id` so
+// the server keeps the answers already given on that date.
+function DatePollForm({ poll = null, onSave, onClose }) {
+  const isEdit = !!poll;
+  const [title, setTitle] = useState(poll?.title || '');
+  const [description, setDescription] = useState(poll?.description || '');
+  const [rows, setRows] = useState(() => (
+    poll
+      ? poll.options.map(o => ({ id: o.id, date: o.date, note: o.note || '', originalDate: o.date, answered: o.responses.length > 0 }))
+      : [{ date: '', note: '' }, { date: '', note: '' }]
+  ));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const today = toDayString(new Date());
@@ -358,9 +378,16 @@ function DatePollForm({ onSave, onClose }) {
     setRows(prev => prev.length <= 1 ? prev : prev.filter((_, i) => i !== index));
   };
 
+  // Editing: answers are lost on a date that was removed, emptied or moved.
+  const answersAtRisk = isEdit && poll.options.some(o => {
+    if (o.responses.length === 0) return false;
+    const row = rows.find(r => r.id === o.id);
+    return !row || row.date !== o.date;
+  });
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const options = rows.filter(r => r.date).map(r => ({ date: r.date, note: r.note.trim() || null }));
+    const options = rows.filter(r => r.date).map(r => ({ ...(r.id ? { id: r.id } : {}), date: r.date, note: r.note.trim() || null }));
     if (options.length === 0) {
       setError('Add at least one date');
       return;
@@ -376,7 +403,7 @@ function DatePollForm({ onSave, onClose }) {
   };
 
   return (
-    <Modal isOpen={true} onClose={onClose} title="Propose Dates" maxWidth="max-w-lg">
+    <Modal isOpen={true} onClose={onClose} title={isEdit ? 'Edit' : 'Propose Dates'} maxWidth="max-w-lg">
       <div className="modal-body">
         {error && (
           <div role="alert" className="bg-red-900/50 border border-red-500 text-red-200 px-4 py-2 rounded-lg mb-4">
@@ -420,7 +447,7 @@ function DatePollForm({ onSave, onClose }) {
                   <input
                     type="date"
                     value={row.date}
-                    min={today}
+                    min={isEdit ? undefined : today}
                     onChange={(e) => updateRow(index, { date: e.target.value })}
                     className="modal-input w-[10.5rem] flex-shrink-0"
                     aria-label={`Date ${index + 1}`}
@@ -453,6 +480,11 @@ function DatePollForm({ onSave, onClose }) {
                 + Add date
               </button>
             )}
+            {isEdit && answersAtRisk && (
+              <p className="mt-2 text-xs text-yellow-400" role="status">
+                Answers already given for a date you changed or removed will be cleared.
+              </p>
+            )}
           </div>
 
           <div className="flex gap-2 justify-end pt-4 border-t border-[var(--color-border)]">
@@ -464,7 +496,7 @@ function DatePollForm({ onSave, onClose }) {
               disabled={loading || !title.trim()}
               className="btn bg-green-600 hover:bg-green-700 text-white"
             >
-              {loading ? 'Saving...' : 'Propose'}
+              {loading ? 'Saving...' : isEdit ? 'Save' : 'Propose'}
             </button>
           </div>
         </form>

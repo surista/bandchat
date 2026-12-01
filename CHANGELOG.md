@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.97] - 2026-12-01
+
+Verified by the web build, a mobile bundle export and lint; not exercised in a browser or on a device. Server tests not run (no local test database).
+
+### Added
+
+- **Scheduler items can be edited (web + mobile).** The person who proposed an item (or a workspace admin) can change its title, details and dates while it is open: **Edit** on the card (web) or in the ⋯ menu (mobile). Answers stay on dates that were not touched, including when only the time/note changes; answers on a date that is moved to a different day or removed are cleared, and the form warns before saving when that will happen. Closed items must be reopened first. New `PUT /api/date-polls/:pollId`; changes broadcast live via `datePoll:updated`. `server/src/routes/datePolls.js`, `client/src/components/band/Scheduler.jsx`, `mobile/src/screens/band/SchedulerScreen.js`.
+
 ## [1.07.96] - 2026-12-01
 
 Verified by the web build, a mobile bundle export and lint; not exercised in a browser or on a device. Server tests not run (no local test database).

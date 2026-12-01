@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.97',
+    date: '2026-12-01',
+    items: [
+      { kind: 'added', text: 'Scheduler: whoever proposed an item can now edit it — change the title, details or dates. Answers on dates you leave alone are kept.' },
+    ],
+  },
+  {
     version: '1.07.96',
     date: '2026-12-01',
     items: [

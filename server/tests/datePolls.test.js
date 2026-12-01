@@ -102,6 +102,42 @@ describe('Date Polls (Scheduler) API', () => {
     expect(notMemberList.status).toBe(403);
   });
 
+  it('edits: keeps answers on unchanged dates, clears them on moved ones, adds and removes dates', async () => {
+    // admin has MAYBE on optionIds[1] (2027-03-14); give them YES on optionIds[0] too
+    await request(app).put(`/api/date-polls/${pollId}/responses`).set(as(admin))
+      .send({ responses: { [optionIds[0]]: 'YES' } });
+
+    const res = await request(app).put(`/api/date-polls/${pollId}`).set(as(member)).send({
+      title: 'Extra rehearsal (edited)',
+      options: [
+        { id: optionIds[0], date: '2027-03-08' },              // moved a day -> answers cleared
+        { id: optionIds[1], date: '2027-03-14', note: '20:00~' }, // note only -> answers kept
+        { date: '2027-03-21' },                                 // new
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.title).toBe('Extra rehearsal (edited)');
+    expect(res.body.options.map(o => o.date)).toEqual(['2027-03-08', '2027-03-14', '2027-03-21']);
+    expect(res.body.options[0].id).toBe(optionIds[0]);
+    expect(res.body.options[0].responses).toEqual([]);
+    expect(res.body.options[1].responses.length).toBe(1);
+    expect(res.body.options[1].note).toBe('20:00~');
+
+    // dropping the new date removes it; ids from another poll are rejected
+    const trimmed = await request(app).put(`/api/date-polls/${pollId}`).set(as(member)).send({
+      title: 'Extra rehearsal',
+      options: [{ id: optionIds[0], date: '2027-03-07' }, { id: optionIds[1], date: '2027-03-14', note: '19:00~' }],
+    });
+    expect(trimmed.body.options.length).toBe(2);
+    const foreign = await request(app).put(`/api/date-polls/${pollId}`).set(as(member)).send({
+      title: 'x', options: [{ id: '00000000-0000-4000-8000-000000000000', date: '2027-03-07' }],
+    });
+    expect(foreign.status).toBe(400);
+    const notMember = await request(app).put(`/api/date-polls/${pollId}`).set(as(outsider))
+      .send({ title: 'x', options: [{ date: '2027-03-07' }] });
+    expect(notMember.status).toBe(403);
+  });
+
   it('lets only the proposer or an admin close, and blocks answers once closed', async () => {
     const other = await createTestUser({ displayName: 'Sched Other' });
     await addMemberToWorkspace(workspaceId, other.token, admin.token);

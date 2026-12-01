@@ -1,8 +1,8 @@
 {
   "name": "bandchat-client",
   "private": true,
-  "version": "1.07.96",
-  "displayVersion": "1.07.96",
+  "version": "1.07.97",
+  "displayVersion": "1.07.97",
   "type": "module",
   "engines": {
     "node": ">=18"

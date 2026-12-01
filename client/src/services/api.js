@@ -1464,6 +1464,14 @@ export class ApiService {
     });
   }
 
+  // options: [{ id?, date, note }] — keep `id` on existing dates so their answers survive
+  async updateDatePoll(pollId, data) {
+    return this.request(`/date-polls/${pollId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  }
+
   // responses: { [optionId]: 'YES' | 'MAYBE' | 'NO' | null }
   async respondDatePoll(pollId, responses) {
     return this.request(`/date-polls/${pollId}/responses`, {

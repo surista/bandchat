@@ -54,7 +54,7 @@ function timeAgo(dateStr) {
 }
 
 let rowKeySeq = 0;
-const newRow = (date = null) => ({ key: `row-${++rowKeySeq}`, date, note: '' });
+const newRow = (date = null, extra = {}) => ({ key: `row-${++rowKeySeq}`, date, note: '', ...extra });
 
 /**
  * Scheduler — propose an event with candidate dates; everyone answers
@@ -79,6 +79,8 @@ export default function SchedulerScreen({ navigation, route }) {
   const [description, setDescription] = useState('');
   const [rows, setRows] = useState([]);
   const [creating, setCreating] = useState(false);
+  // Set while the form is editing an existing item (null = proposing a new one).
+  const [editingPoll, setEditingPoll] = useState(null);
   const requestCloseForm = useModalDiscardGuard(
     showCreate,
     [title, description, rows.map(r => [r.date ? toDayString(r.date) : null, r.note])],
@@ -103,7 +105,17 @@ export default function SchedulerScreen({ navigation, route }) {
   const loadingRef = useRef(loading);
   useEffect(() => { loadingRef.current = loading; }, [loading]);
 
+  const openEditModal = useCallback((poll) => {
+    setEditingPoll(poll);
+    setTitle(poll.title);
+    setDescription(poll.description || '');
+    // Rows keep the option id so the server keeps the answers on that date.
+    setRows(poll.options.map(o => newRow(parseISO(o.date), { id: o.id, note: o.note || '' })));
+    setShowCreate(true);
+  }, []);
+
   const openCreateModal = useCallback(() => {
+    setEditingPoll(null);
     setTitle('');
     setDescription('');
     setRows([newRow(new Date())]);
@@ -202,27 +214,36 @@ export default function SchedulerScreen({ navigation, route }) {
       Alert.alert('Required', 'Say what the dates are for');
       return;
     }
-    const options = rows.filter(r => r.date).map(r => ({ date: toDayString(r.date), note: r.note.trim() || null }));
+    const options = rows.filter(r => r.date).map(r => ({ ...(r.id ? { id: r.id } : {}), date: toDayString(r.date), note: r.note.trim() || null }));
     if (options.length === 0) {
       Alert.alert('Required', 'Add at least one date');
       return;
     }
     setCreating(true);
     try {
-      const created = await api.createDatePoll(workspaceId, {
-        title: title.trim(),
-        description: description.trim() || null,
-        options,
-      });
+      const data = { title: title.trim(), description: description.trim() || null, options };
+      if (editingPoll) {
+        const updated = await api.updateDatePoll(editingPoll.id, data);
+        setPolls(prev => prev.map(p => p.id === updated.id ? updated : p));
+      } else {
+        const created = await api.createDatePoll(workspaceId, data);
+        setPolls(prev => prev.some(p => p.id === created.id) ? prev : [created, ...prev]);
+      }
       successNotification();
-      setPolls(prev => prev.some(p => p.id === created.id) ? prev : [created, ...prev]);
       setShowCreate(false);
     } catch (err) {
       Alert.alert('Error', err.message || 'Failed to save');
     } finally {
       setCreating(false);
     }
-  }, [title, description, rows, workspaceId]);
+  }, [title, description, rows, workspaceId, editingPoll]);
+
+  // Editing: answers are lost on a date that was removed, emptied or moved.
+  const answersAtRisk = !!editingPoll && editingPoll.options.some(o => {
+    if (o.responses.length === 0) return false;
+    const row = rows.find(r => r.id === o.id);
+    return !row || !row.date || toDayString(row.date) !== o.date;
+  });
 
   // ---- Answers ----
 
@@ -298,7 +319,8 @@ export default function SchedulerScreen({ navigation, route }) {
           { label: 'Delete', destructive: true, onPress: () => confirmDelete(sheetPoll) },
         ]
       : [
-          // Let the first sheet finish dismissing before the second opens.
+          // Let the sheet finish dismissing before the form / second sheet opens.
+          { label: 'Edit', onPress: () => setTimeout(() => openEditModal(sheetPoll), 350) },
           { label: 'Pick a Date…', onPress: () => setTimeout(() => setSheet({ type: 'pick', poll: sheetPoll }), 350) },
           { label: 'Close Without Picking', onPress: () => closePoll(sheetPoll) },
           { label: 'Delete', destructive: true, onPress: () => confirmDelete(sheetPoll) },
@@ -494,7 +516,7 @@ export default function SchedulerScreen({ navigation, route }) {
         <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
           <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]} accessibilityViewIsModal>
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
-              <Text style={[styles.modalTitle, { color: colors.textPrimary }]} maxFontSizeMultiplier={FONT_SCALE}>Propose Dates</Text>
+              <Text style={[styles.modalTitle, { color: colors.textPrimary }]} maxFontSizeMultiplier={FONT_SCALE}>{editingPoll ? 'Edit' : 'Propose Dates'}</Text>
 
               <Text style={[styles.modalLabel, { color: colors.textSecondary }]} maxFontSizeMultiplier={FONT_SCALE}>What is it? *</Text>
               <TextInput
@@ -551,6 +573,11 @@ export default function SchedulerScreen({ navigation, route }) {
                   <Text style={[styles.addDateText, { color: colors.primary }]} maxFontSizeMultiplier={FONT_SCALE}>Add another date</Text>
                 </TouchableOpacity>
               )}
+              {answersAtRisk && (
+                <Text style={styles.riskText} maxFontSizeMultiplier={FONT_SCALE} accessibilityRole="alert">
+                  Answers already given for a date you changed or removed will be cleared.
+                </Text>
+              )}
             </ScrollView>
 
             <View style={styles.modalActions}>
@@ -568,12 +595,12 @@ export default function SchedulerScreen({ navigation, route }) {
                 onPress={handleCreate}
                 disabled={creating || !title.trim()}
                 accessibilityRole="button"
-                accessibilityLabel="Propose"
+                accessibilityLabel={editingPoll ? 'Save' : 'Propose'}
               >
                 {creating ? (
                   <ActivityIndicator color={colors.primaryText} size="small" />
                 ) : (
-                  <Text style={[styles.modalButtonText, { color: colors.primaryText }]} maxFontSizeMultiplier={FONT_SCALE}>Propose</Text>
+                  <Text style={[styles.modalButtonText, { color: colors.primaryText }]} maxFontSizeMultiplier={FONT_SCALE}>{editingPoll ? 'Save' : 'Propose'}</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -656,6 +683,7 @@ const styles = StyleSheet.create({
   noteInput: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
   addDateBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: MIN_TOUCH_TARGET, alignSelf: 'flex-start', marginBottom: 8 },
   addDateText: { fontSize: 15, fontWeight: '600' },
+  riskText: { fontSize: 13, color: '#d97706', marginBottom: 8 },
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 12 },
   modalButton: { flex: 1, minHeight: MIN_TOUCH_TARGET, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   modalButtonText: { fontSize: 15, fontWeight: '600' },

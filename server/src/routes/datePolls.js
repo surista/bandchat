@@ -63,6 +63,42 @@ function isValidDay(value) {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }
 
+// Validates the candidate dates from a create/edit body and returns them
+// de-duplicated and in chronological order. `id` (edit only) is passed through
+// so an existing date keeps its answers.
+function cleanOptions(options) {
+  if (!Array.isArray(options) || options.length === 0) {
+    throw new ApiError(400, 'Add at least one date', { code: 'VALIDATION' });
+  }
+  if (options.length > MAX_OPTIONS) {
+    throw new ApiError(400, `No more than ${MAX_OPTIONS} dates`, { code: 'VALIDATION' });
+  }
+  const seen = new Set();
+  const cleaned = [];
+  for (const opt of options) {
+    if (!opt || !isValidDay(opt.date)) {
+      throw new ApiError(400, 'Each date must be a valid day', { code: 'VALIDATION' });
+    }
+    if (opt.note != null && typeof opt.note !== 'string') {
+      throw new ApiError(400, 'Invalid note', { code: 'VALIDATION' });
+    }
+    if (opt.id != null && !isValidUUID(opt.id)) {
+      throw new ApiError(400, 'Invalid date id', { code: 'VALIDATION' });
+    }
+    const note = (opt.note || '').trim();
+    if (note.length > NOTE_MAX) {
+      throw new ApiError(400, `Notes must be ${NOTE_MAX} characters or less`, { code: 'VALIDATION' });
+    }
+    const key = `${opt.date}|${note.toLowerCase()}`;
+    if (seen.has(key)) continue; // same day + same note entered twice
+    seen.add(key);
+    cleaned.push({ id: opt.id || null, date: opt.date, note: note || null });
+  }
+  // Chronological; entries on the same day keep the order they were typed in.
+  cleaned.sort((a, b) => a.date.localeCompare(b.date));
+  return cleaned;
+}
+
 // Loads a poll and checks the caller belongs to its (non-deleted) workspace.
 async function loadPollForMember(pollId, userId) {
   const poll = await prisma.datePoll.findUnique({ where: { id: pollId }, include: POLL_INCLUDE });
@@ -128,33 +164,7 @@ router.post('/workspace/:workspaceId', authenticate, validateUUID('workspaceId')
     checkText(description, 'Description', TEXT_LIMITS.SHORT_TEXT);
   if (textError) throw new ApiError(400, textError, { code: 'VALIDATION' });
 
-  if (!Array.isArray(options) || options.length === 0) {
-    throw new ApiError(400, 'Add at least one date', { code: 'VALIDATION' });
-  }
-  if (options.length > MAX_OPTIONS) {
-    throw new ApiError(400, `No more than ${MAX_OPTIONS} dates`, { code: 'VALIDATION' });
-  }
-
-  const seen = new Set();
-  const cleaned = [];
-  for (const opt of options) {
-    if (!opt || !isValidDay(opt.date)) {
-      throw new ApiError(400, 'Each date must be a valid day', { code: 'VALIDATION' });
-    }
-    if (opt.note != null && typeof opt.note !== 'string') {
-      throw new ApiError(400, 'Invalid note', { code: 'VALIDATION' });
-    }
-    const note = (opt.note || '').trim();
-    if (note.length > NOTE_MAX) {
-      throw new ApiError(400, `Notes must be ${NOTE_MAX} characters or less`, { code: 'VALIDATION' });
-    }
-    const key = `${opt.date}|${note.toLowerCase()}`;
-    if (seen.has(key)) continue; // same day + same note entered twice
-    seen.add(key);
-    cleaned.push({ date: opt.date, note: note || null });
-  }
-  // Chronological; entries on the same day keep the order they were typed in.
-  cleaned.sort((a, b) => a.date.localeCompare(b.date));
+  const cleaned = cleanOptions(options);
 
   const created = await prisma.datePoll.create({
     data: {
@@ -162,7 +172,7 @@ router.post('/workspace/:workspaceId', authenticate, validateUUID('workspaceId')
       description: typeof description === 'string' && description.trim() ? description.trim() : null,
       workspaceId: req.params.workspaceId,
       createdById: req.user.id,
-      options: { create: cleaned.map((opt, position) => ({ ...opt, position })) },
+      options: { create: cleaned.map((opt, position) => ({ date: opt.date, note: opt.note, position })) },
     },
     include: POLL_INCLUDE,
   });
@@ -200,6 +210,57 @@ router.post('/workspace/:workspaceId', authenticate, validateUUID('workspaceId')
 router.get('/:pollId', authenticate, validateUUID('pollId'), asyncHandler(async (req, res) => {
   const { poll } = await loadPollForMember(req.params.pollId, req.user.id);
   res.json(serialize(poll));
+}));
+
+// Edit (proposer or admin) while it is still open: title, details and the
+// list of dates. A date sent with its `id` is kept — its answers survive
+// unless the day itself changed, in which case they are cleared because they
+// were given for a different day. Dates left out are removed with their
+// answers; dates without an `id` are added.
+router.put('/:pollId', authenticate, validateUUID('pollId'), asyncHandler(async (req, res) => {
+  const { poll, membership } = await loadPollForMember(req.params.pollId, req.user.id);
+  assertCanManage(poll, membership, req.user.id);
+  if (poll.isClosed) throw new ApiError(400, 'Reopen it before editing', { code: 'CLOSED' });
+
+  const { title, description, options } = req.body || {};
+  const textError =
+    checkText(title, 'Title', TEXT_LIMITS.TITLE, { required: true, minTrim: 1 }) ||
+    checkText(description, 'Description', TEXT_LIMITS.SHORT_TEXT);
+  if (textError) throw new ApiError(400, textError, { code: 'VALIDATION' });
+
+  const cleaned = cleanOptions(options);
+  const existing = new Map(poll.options.map(o => [o.id, o]));
+  const keptIds = new Set();
+  for (const opt of cleaned) {
+    if (!opt.id) continue;
+    if (!existing.has(opt.id) || keptIds.has(opt.id)) {
+      throw new ApiError(400, 'That date is not part of this poll', { code: 'VALIDATION' });
+    }
+    keptIds.add(opt.id);
+  }
+  const removedIds = poll.options.filter(o => !keptIds.has(o.id)).map(o => o.id);
+  const movedIds = cleaned.filter(o => o.id && existing.get(o.id).date !== o.date).map(o => o.id);
+
+  await prisma.$transaction([
+    prisma.datePollOption.deleteMany({ where: { id: { in: removedIds } } }),
+    prisma.datePollResponse.deleteMany({ where: { optionId: { in: movedIds } } }),
+    ...cleaned.map((opt, position) => (
+      opt.id
+        ? prisma.datePollOption.update({ where: { id: opt.id }, data: { date: opt.date, note: opt.note, position } })
+        : prisma.datePollOption.create({ data: { pollId: poll.id, date: opt.date, note: opt.note, position } })
+    )),
+    prisma.datePoll.update({
+      where: { id: poll.id },
+      data: {
+        title: title.trim(),
+        description: typeof description === 'string' && description.trim() ? description.trim() : null,
+      },
+    }),
+  ]);
+
+  const updated = serialize(await prisma.datePoll.findUnique({ where: { id: poll.id }, include: POLL_INCLUDE }));
+  broadcast(req, updated);
+  res.json(updated);
 }));
 
 // Save the caller's answers. Body: { responses: { [optionId]: 'YES' | 'MAYBE' | 'NO' | null } }
