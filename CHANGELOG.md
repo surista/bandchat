@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.99] - 2026-12-01
+
+Server-only change. The route module loads; the new test in `server/tests/website.test.js` was written but not run (no local test database), and the result was not checked against a deployed band site.
+
+### Fixed
+
+- **Band website: lineup and venue now come from the Gig Archive.** The website data feed (`GET /api/website/api/:workspaceId/data`) sent each gig straight from the Calendar event and never included "Who Played", so the site template guessed the lineup from whoever was a member on that date — a guest who sat in was missing and the regular player was shown instead — and it showed the Calendar event's venue even when the Gig Archive showed a newer one from the setlist. The feed now treats the Gig Archive as the source of truth for a played gig: `attendees` is filled from the setlist's "Who Played" (with each player's instruments and guest flag), `venue` uses the setlist's venue when it has one, and `title` uses the setlist's name when the gig has a single hand-named setlist. A setlist on the same day that isn't formally linked to the gig is used when it is the only candidate, as the archive does. Gigs with no "Who Played" recorded are unchanged. No template change is needed; press **Sync** to rebuild a site. `server/src/routes/website.js`.
+
 ## [1.07.98] - 2026-12-01
 
 Verified by the web build and lint; not exercised in a browser.

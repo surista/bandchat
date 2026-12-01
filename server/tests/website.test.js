@@ -112,6 +112,47 @@ describe('Website API', () => {
         expect(names).not.toContain(futureSetlist.name);
         expect(names).not.toContain(undatedSetlist.name);
       });
+
+      it('sends the Gig Archive lineup, venue and title for a played gig', async () => {
+        const gigDate = new Date(Date.now() - 86400000);
+        const [regular, guest] = await Promise.all([
+          prisma.bandMember.create({
+            data: { workspaceId: workspace.id, name: 'Regular Drummer', stints: { create: { instruments: ['Drums'], startDate: new Date('2020-01-01') } } },
+          }),
+          prisma.bandMember.create({
+            data: { workspaceId: workspace.id, name: 'Guest Drummer', isGuest: true, stints: { create: { instruments: ['Drums'], startDate: new Date('2020-01-01') } } },
+          }),
+        ]);
+        const setlist = await prisma.setlist.create({
+          data: {
+            workspaceId: workspace.id, name: 'Archive Title', venue: 'Archive Venue', performedAt: gigDate,
+            performers: { create: { bandMemberId: guest.id } },
+          },
+        });
+        const gig = await prisma.gig.create({
+          data: {
+            workspaceId: workspace.id, title: 'Calendar Title', venue: 'Old Calendar Venue', date: gigDate,
+            type: 'GIG', status: 'COMPLETED', setlists: { create: { setlistId: setlist.id, setNumber: 1 } },
+          },
+        });
+
+        const res = await request(app)
+          .get(`/api/website/api/${workspace.id}/data`)
+          .set('Authorization', `Bearer ${apiToken}`);
+
+        expect(res.status).toBe(200);
+        const sent = res.body.gigs.find((g) => g.id === gig.id);
+        expect(sent.venue).toBe('Archive Venue');
+        expect(sent.title).toBe('Archive Title');
+        expect(sent.setlistId).toBeUndefined();
+        expect(sent.setlists).toBeUndefined();
+        expect(sent.attendees).toHaveLength(1);
+        expect(sent.attendees[0]).toMatchObject({
+          status: 'ATTENDING',
+          bandMember: { id: guest.id, name: 'Guest Drummer', isGuest: true, instruments: ['Drums'] },
+        });
+        expect(sent.attendees.some((a) => a.bandMember.id === regular.id)).toBe(false);
+      });
     });
   });
 });

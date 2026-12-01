@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.99',
+    date: '2026-12-01',
+    items: [
+      { kind: 'fixed', text: 'Band website: a gig page now shows the lineup you set under "Who Played" in the Gig Archive (including guests), and the venue from the Gig Archive. Press Sync to update your site.' },
+    ],
+  },
+  {
     version: '1.07.98',
     date: '2026-12-01',
     items: [

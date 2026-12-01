@@ -525,6 +525,16 @@ router.get('/:workspaceId/status', authenticate, isWorkspaceMember, async (req, 
   }
 });
 
+// Instruments a member played on a given date: the stint covering that date,
+// else their most recent stint (guests often have a single open-ended one).
+// `stints` must be ordered newest first.
+function instrumentsOnDate(stints, date) {
+  if (!stints?.length) return [];
+  const at = new Date(date);
+  const active = stints.find((st) => new Date(st.startDate) <= at && (!st.endDate || new Date(st.endDate) >= at));
+  return (active || stints[0]).instruments || [];
+}
+
 // GET /api/:workspaceId/data — public data endpoint for website sync (WebsiteApiToken auth)
 router.get('/api/:workspaceId/data', async (req, res) => {
   try {
@@ -581,6 +591,10 @@ router.get('/api/:workspaceId/data', async (req, res) => {
           soundCheckTime: true,
           eventStartTime: true,
           performanceStartTime: true,
+          // Internal: used below to find the gig's setlist(s) for the
+          // "Who Played" lineup, then stripped from the payload.
+          setlistId: true,
+          setlists: { select: { setlistId: true }, orderBy: { setNumber: 'asc' } },
           media: {
             select: {
               id: true,
@@ -630,6 +644,26 @@ router.get('/api/:workspaceId/data', async (req, res) => {
             },
             orderBy: { position: 'asc' },
           },
+          // Internal (stripped below): an auto-created setlist's name is
+          // derived from the gig title, sometimes with a date suffix.
+          isAutoCreated: true,
+          // "Who Played" from the Gig Archive.
+          performers: {
+            select: {
+              bandMember: {
+                select: {
+                  id: true,
+                  name: true,
+                  imageUrl: true,
+                  isGuest: true,
+                  stints: {
+                    select: { instruments: true, startDate: true, endDate: true },
+                    orderBy: { startDate: 'desc' },
+                  },
+                },
+              },
+            },
+          },
         },
         orderBy: { createdAt: 'desc' },
       }),
@@ -673,10 +707,61 @@ router.get('/api/:workspaceId/data', async (req, res) => {
     // `posterUrl`. Templates that want "show a poster for this gig" can read
     // gig.posterUrl directly instead of re-implementing the lookup. Falls
     // back to null if the gig has no image media.
-    const enrichedGigs = gigs.map((g) => {
+    //
+    // Lineup: the band records who actually played a gig as "Who Played" in
+    // the Gig Archive, which is stored on the gig's setlist (SetlistPerformer).
+    // Without it the site template falls back to "whoever was a member on that
+    // date", which shows the regular drummer on a night a guest sat in. Send
+    // it as `attendees` — the shape the template already renders as the lineup.
+    const setlistById = new Map(setlists.map((sl) => [sl.id, sl]));
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const enrichedGigs = gigs.map(({ setlistId, setlists: gigSetlists, ...g }) => {
       const firstImage = g.media?.find((m) => m.type === 'image');
-      return { ...g, posterUrl: firstImage?.url || null };
+      const linkedIds = [...new Set([setlistId, ...(gigSetlists || []).map((gs) => gs.setlistId)].filter(Boolean))];
+      let linked = linkedIds.map((id) => setlistById.get(id)).filter(Boolean);
+      // The Gig Archive also pairs an unlinked setlist with a gig on the same
+      // day; mirror that only when the match is unambiguous.
+      if (linked.length === 0) {
+        const sameDay = setlists.filter((sl) =>
+          sl.performers.length > 0 && sl.performedAt &&
+          Math.abs(new Date(sl.performedAt) - new Date(g.date)) < DAY_MS);
+        if (sameDay.length === 1) linked = sameDay;
+      }
+      const seen = new Set();
+      const attendees = [];
+      for (const sl of linked) {
+        for (const { bandMember: m } of sl.performers) {
+          if (!m || seen.has(m.id)) continue;
+          seen.add(m.id);
+          attendees.push({
+            status: 'ATTENDING',
+            bandMember: {
+              id: m.id,
+              name: m.name,
+              imageUrl: m.imageUrl,
+              isGuest: m.isGuest,
+              instruments: instrumentsOnDate(m.stints, g.date),
+            },
+          });
+        }
+      }
+      // The Gig Archive is the source of truth for a played gig, and it shows
+      // the setlist's name and venue ahead of the Calendar event's. Do the
+      // same here so the site can't show a venue the archive no longer does.
+      // (Title only when there is a single, hand-named setlist — with several,
+      // their names are per-set labels, and an auto-created one is just the
+      // gig title, possibly with a date suffix.)
+      const title = (linked.length === 1 && !linked[0].isAutoCreated && linked[0].name?.trim()) || g.title;
+      const venue = linked.find((sl) => sl.venue?.trim())?.venue || g.venue;
+      return { ...g, title, venue, posterUrl: firstImage?.url || null, attendees };
     });
+
+    const publicSetlists = setlists.map(({ isAutoCreated, ...sl }) => ({
+      ...sl,
+      performers: sl.performers.map(({ bandMember: m }) => ({
+        bandMember: { id: m.id, name: m.name, imageUrl: m.imageUrl },
+      })),
+    }));
 
     res.json({
       workspace: {
@@ -686,7 +771,7 @@ router.get('/api/:workspaceId/data', async (req, res) => {
       },
       gigs: enrichedGigs,
       songs,
-      setlists,
+      setlists: publicSetlists,
       bandMembers,
     });
   } catch (error) {
