@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.07.96',
+    date: '2026-12-01',
+    items: [
+      { kind: 'added', text: 'Scheduler: if someone has proposed dates and you have not answered yet, a reminder now shows at the top of the channel list when you open the app.' },
+    ],
+  },
+  {
     version: '1.07.95',
     date: '2026-12-01',
     items: [

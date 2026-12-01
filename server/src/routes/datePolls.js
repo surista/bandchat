@@ -98,6 +98,27 @@ router.get('/workspace/:workspaceId', authenticate, validateUUID('workspaceId'),
   res.json(polls.map(serialize));
 }));
 
+// Open polls the caller has not answered at all yet — drives the "needs your
+// answer" reminder shown when a member opens the workspace.
+router.get('/workspace/:workspaceId/pending', authenticate, validateUUID('workspaceId'), isWorkspaceMember, asyncHandler(async (req, res) => {
+  const polls = await prisma.datePoll.findMany({
+    where: {
+      workspaceId: req.params.workspaceId,
+      isClosed: false,
+      options: { none: { responses: { some: { userId: req.user.id } } } },
+    },
+    select: {
+      id: true,
+      title: true,
+      createdAt: true,
+      removedCreatorName: true,
+      createdBy: { select: { id: true, displayName: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+  res.json(polls);
+}));
+
 // Propose an event with candidate dates
 router.post('/workspace/:workspaceId', authenticate, validateUUID('workspaceId'), isWorkspaceMember, asyncHandler(async (req, res) => {
   const { title, description, options } = req.body || {};

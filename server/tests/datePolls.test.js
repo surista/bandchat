@@ -78,6 +78,17 @@ describe('Date Polls (Scheduler) API', () => {
     expect(res.body.options[0].responses).toEqual([]);
   });
 
+  it('lists a poll as pending only for members who have not answered', async () => {
+    const url = `/api/date-polls/workspace/${workspaceId}/pending`;
+    // admin still has a MAYBE on the second date; member has answered nothing
+    const forAdmin = await request(app).get(url).set(as(admin));
+    const forMember = await request(app).get(url).set(as(member));
+    expect(forAdmin.status).toBe(200);
+    expect(forAdmin.body.some(p => p.id === pollId)).toBe(false);
+    expect(forMember.body.some(p => p.id === pollId)).toBe(true);
+    expect(forMember.body.find(p => p.id === pollId).createdBy.id).toBe(member.user.id);
+  });
+
   it('rejects bad answers, foreign options and non-members', async () => {
     const url = `/api/date-polls/${pollId}/responses`;
     const badAnswer = await request(app).put(url).set(as(admin)).send({ responses: { [optionIds[0]]: 'PERHAPS' } });

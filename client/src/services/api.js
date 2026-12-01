@@ -1452,6 +1452,11 @@ export class ApiService {
     return this.request(`/date-polls/workspace/${workspaceId}${options.includeClosed ? '?includeClosed=true' : ''}`);
   }
 
+  // Open date polls the current user has not answered yet
+  async getPendingDatePolls(workspaceId) {
+    return this.request(`/date-polls/workspace/${workspaceId}/pending`);
+  }
+
   async createDatePoll(workspaceId, data) {
     return this.request(`/date-polls/workspace/${workspaceId}`, {
       method: 'POST',

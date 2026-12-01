@@ -32,6 +32,7 @@ import ChannelItem from '../../components/ChannelItem';
 import ErrorState from '../../components/ErrorState';
 import ActionSheet from '../../components/ActionSheet';
 import WorkspaceSwitcher from '../../components/WorkspaceSwitcher';
+import SchedulerPendingBanner from '../../components/SchedulerPendingBanner';
 import SplitLayout from '../../components/split/SplitLayout';
 import ChannelPaneHost from '../../components/split/ChannelPaneHost';
 import { useLayout } from '../../hooks/useLayout';
@@ -1008,6 +1009,9 @@ export default function ChannelListScreen({ navigation, route }) {
     <SafeAreaView style={[styles.container, { backgroundColor: colors.channelListBg }, isTablet && styles.tabletContainer]} edges={['bottom']}>
       {/* Collapsible: Next upcoming event banner + Calendar + Saved Messages */}
       <View style={[styles.stickyHeader, { backgroundColor: colors.channelListBg, borderBottomColor: colors.border }, isTablet && { maxWidth: contentMaxWidth, alignSelf: 'center', width: '100%' }]}>
+        {/* Scheduler items waiting for this user's answer — outside the
+            collapsible Quick Links so it can't be hidden by accident. */}
+        <SchedulerPendingBanner workspaceId={workspaceId} onOpen={() => navigation.navigate('Scheduler', { workspaceId })} />
         <TouchableOpacity
           style={styles.quickLinksToggle}
           onPress={() => setCollapsedQuickLinks(prev => !prev)}

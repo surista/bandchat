@@ -40,6 +40,7 @@ import useLongPress from '../../hooks/useLongPress';
 import NewMessageModal from './NewMessageModal';
 import SettingsModal from './SettingsModal';
 import Skeleton from '../common/Skeleton';
+import SchedulerPendingBanner from '../band/SchedulerPendingBanner';
 import WorkspaceSwitcher from '../workspaces/WorkspaceSwitcher';
 import { hapticMedium } from '../../services/haptic';
 
@@ -759,6 +760,9 @@ function Sidebar({
 
       {/* Channels List */}
       <div className="flex-1 overflow-y-auto py-4">
+        {/* Scheduler items waiting for this user's answer — outside the
+            collapsible Quick Links so it can't be hidden by accident. */}
+        <SchedulerPendingBanner workspaceId={workspace.id} onOpen={() => onSelectBandView?.('scheduler')} />
         {/* Quick Links (collapsible) */}
         <div className="px-4 mb-2 flex items-center justify-between">
           <button

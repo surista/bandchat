@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.07.96] - 2026-12-01
+
+Verified by the web build, a mobile bundle export and lint; not exercised in a browser or on a device. Server tests not run (no local test database).
+
+### Added
+
+- **Reminder for unanswered Scheduler items (web + mobile).** When a member opens the workspace (i.e. on login / app launch), any open Scheduler item they have not answered at all shows as a yellow "Answer" banner at the top of the sidebar (web) / channel list (mobile), above Quick Links so collapsing that section can't hide it. Tapping it opens the Scheduler. It disappears once they answer at least one date, or when the item is closed or deleted, and updates live. New `GET /api/date-polls/workspace/:workspaceId/pending`. `client/src/components/band/SchedulerPendingBanner.jsx`, `mobile/src/components/SchedulerPendingBanner.js`.
+
 ## [1.07.95] - 2026-12-01
 
 Verified by the web build, a mobile bundle export and `prisma validate`; not exercised in a browser or on a device. The new server tests (`server/tests/datePolls.test.js`) were written but not run (no local test database), and the schema change was not run against a database before release.
