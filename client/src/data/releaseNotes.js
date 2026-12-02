@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.03',
+    date: '2026-12-02',
+    items: [
+      { kind: 'added', text: 'Band website: the Stats page now shows your top five most-played songs. Press Upgrade Template to update your site.' },
+    ],
+  },
+  {
     version: '1.08.02',
     date: '2026-12-01',
     items: [

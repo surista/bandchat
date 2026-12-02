@@ -38,7 +38,7 @@ export default {
     name: 'BandChat',
     slug: 'bandchat',
     scheme: 'bandchat',
-    version: '1.08.02',
+    version: '1.08.03',
     // 'default' (not 'portrait') so the Android manifest doesn't ship
     // screenOrientation="PORTRAIT" — Android 16 force-ignores that on
     // tablets/foldables anyway and Google Play flags it as a recommended
@@ -61,7 +61,7 @@ export default {
     ios: {
       supportsTablet: true,
       bundleIdentifier: 'com.bandchat.mobile',
-      buildNumber: '10802',
+      buildNumber: '10803',
       associatedDomains: ['applinks:bandchat.vercel.app'],
       entitlements: {
         'com.apple.security.application-groups': ['group.com.bandchat.manager.mobile'],
@@ -98,7 +98,7 @@ export default {
         return file ? { googleServicesFile: file } : {};
       })()),
       softwareKeyboardLayoutMode: 'resize',
-      versionCode: 10802,
+      versionCode: 10803,
       allowBackup: false,
       predictiveBackGestureEnabled: true,
       adaptiveIcon: {

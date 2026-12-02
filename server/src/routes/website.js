@@ -773,6 +773,21 @@ router.get('/api/:workspaceId/data', async (req, res) => {
       })),
     }));
 
+    // How many times each song has been played: one per appearance in a
+    // performed setlist (the query above only returns those), so a setlist
+    // built for an upcoming show doesn't count. The site's "most played"
+    // stats read this as `_count.setlistSongs`.
+    const playCounts = new Map();
+    for (const sl of setlists) {
+      for (const item of sl.songs) {
+        if (item.song?.id) playCounts.set(item.song.id, (playCounts.get(item.song.id) || 0) + 1);
+      }
+    }
+    const songsWithPlays = songs.map((song) => ({
+      ...song,
+      _count: { setlistSongs: playCounts.get(song.id) || 0 },
+    }));
+
     res.json({
       workspace: {
         name: workspace.name,
@@ -780,7 +795,7 @@ router.get('/api/:workspaceId/data', async (req, res) => {
         config: safeConfig,
       },
       gigs: enrichedGigs,
-      songs,
+      songs: songsWithPlays,
       setlists: publicSetlists,
       bandMembers,
     });

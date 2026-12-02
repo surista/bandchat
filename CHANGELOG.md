@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.03] - 2026-12-02
+
+Server-only change. The route module loads; not checked against a deployed band site.
+
+### Added
+
+- **Band website: "Top 5 Songs Played" on the Stats page.** The Stats page already had a most-played chart, but it never appeared because the website feed sent songs without play counts. The feed now includes a play count per song (`_count.setlistSongs`): one for each appearance in a performed setlist, so setlists built for upcoming shows don't count. This also enables the "most-played song" fun fact and trivia. Website template v1.3.5 trims the chart to the top five; press **Upgrade Template** to rebuild a site. `server/src/routes/website.js`.
+
 ## [1.08.02] - 2026-12-01
 
 Server-only change. The route module loads; not checked against a deployed band site.
