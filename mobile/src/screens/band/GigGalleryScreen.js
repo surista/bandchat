@@ -8,11 +8,14 @@ import {
   StyleSheet,
   useWindowDimensions,
   Linking,
+  Alert,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { format, parseISO } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
+import { successNotification, selectionFeedback, errorNotification } from '../../utils/haptics';
 import ImageViewer from '../../components/ImageViewer';
 import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
@@ -34,8 +37,9 @@ function youTubeThumb(url) {
 }
 
 export default function GigGalleryScreen({ route }) {
-  const { gigId, gigTitle } = route.params;
+  const { gigId, gigTitle, isAdmin = false } = route.params;
   const { colors } = useTheme();
+  const { user } = useAuth();
   const { isTablet, contentMaxWidth } = useLayout();
   const { width: screenWidth } = useWindowDimensions();
 
@@ -79,6 +83,39 @@ export default function GigGalleryScreen({ route }) {
     }
   }, []);
 
+  // Only the uploader or a workspace admin may remove an item — the server
+  // enforces the same rule.
+  const canDelete = useCallback(
+    (item) => isAdmin || (!!user?.id && (item.uploadedById === user.id || item.uploadedBy?.id === user.id)),
+    [isAdmin, user?.id]
+  );
+
+  const handleDelete = useCallback((item) => {
+    selectionFeedback();
+    Alert.alert(
+      'Remove attachment?',
+      item.type === 'image' ? 'This photo will be removed from the event for everyone.'
+        : 'This attachment will be removed from the event for everyone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.deleteGigMedia(gigId, item.id);
+              setMedia(prev => prev.filter(m => m.id !== item.id));
+              successNotification();
+            } catch (err) {
+              errorNotification();
+              Alert.alert('Error', err.message || 'Failed to remove attachment');
+            }
+          },
+        },
+      ]
+    );
+  }, [gigId]);
+
   const renderItem = useCallback(({ item }) => {
     const isImage = item.type === 'image';
     const isVideo = item.type === 'video';
@@ -99,8 +136,10 @@ export default function GigGalleryScreen({ route }) {
       <TouchableOpacity
         style={[styles.gridItem, { width: itemSize, height: itemSize }]}
         onPress={() => handleItemPress(item)}
+        onLongPress={canDelete(item) ? () => handleDelete(item) : undefined}
         activeOpacity={0.8}
         accessibilityRole="button"
+        accessibilityHint={canDelete(item) ? 'Long press to remove' : undefined}
         accessibilityLabel={`${kindLabel}${item.caption ? `: ${item.caption}` : ''} by ${uploaderName}`}
       >
         {isImage ? (
@@ -146,7 +185,7 @@ export default function GigGalleryScreen({ route }) {
         </View>
       </TouchableOpacity>
     );
-  }, [itemSize, colors, handleItemPress]);
+  }, [itemSize, colors, handleItemPress, canDelete, handleDelete]);
 
   if (loading) {
     return (
@@ -176,6 +215,11 @@ export default function GigGalleryScreen({ route }) {
         numColumns={numColumns}
         columnWrapperStyle={styles.row}
         contentContainerStyle={[styles.listContent, isTablet && { maxWidth: contentMaxWidth, alignSelf: 'center', width: '100%' }]}
+        ListFooterComponent={media.some(canDelete) ? (
+          <Text maxFontSizeMultiplier={1.5} style={[styles.hintText, { color: colors.textSecondary }]}>
+            Touch and hold an item to remove it.
+          </Text>
+        ) : null}
         ListEmptyComponent={
           <View style={styles.centered}>
             <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
@@ -258,4 +302,5 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   emptyText: { fontSize: 15 },
+  hintText: { fontSize: 12, textAlign: 'center', paddingVertical: 12 },
 });

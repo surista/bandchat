@@ -819,6 +819,50 @@ export default function GigDetailScreen({ navigation, route }) {
     }
   }, [gigId, linkUrl]);
 
+  // Only the uploader or a workspace admin may remove an attachment — the
+  // server enforces the same rule.
+  const canDeleteMedia = useCallback(
+    (item) => isAdmin || (!!user?.id && (item.uploadedById === user.id || item.uploadedBy?.id === user.id)),
+    [isAdmin, user?.id]
+  );
+
+  const handleDeleteMedia = useCallback((item) => {
+    selectionFeedback();
+    Alert.alert(
+      'Remove attachment?',
+      item.type === 'image' ? 'This photo will be removed from the event for everyone.'
+        : 'This attachment will be removed from the event for everyone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.deleteGigMedia(gigId, item.id);
+              setGigMedia(prev => prev.filter(m => m.id !== item.id));
+              successNotification();
+            } catch (err) {
+              errorNotification();
+              Alert.alert('Error', err.message || 'Failed to remove attachment');
+            }
+          },
+        },
+      ]
+    );
+  }, [gigId]);
+
+  // Attachments can be removed from the gallery screen too, so refresh the
+  // strip when coming back to this screen.
+  useEffect(() => {
+    if (!gigId) return undefined;
+    let first = true;
+    return navigation.addListener('focus', () => {
+      if (first) { first = false; return; }
+      api.getGigMedia(gigId).then(setGigMedia).catch(() => {});
+    });
+  }, [navigation, gigId]);
+
   const loadGig = useCallback(async () => {
     setLoadError(null);
     setLoading(true);
@@ -1651,7 +1695,7 @@ export default function GigDetailScreen({ navigation, route }) {
           <Text style={[styles.viewLabel, { color: colors.textSecondary }]}>Attachments</Text>
           {gigMedia.length > 6 && (
             <Pressable
-              onPress={() => navigation.navigate('GigGallery', { gigId, gigTitle: gig?.title })}
+              onPress={() => navigation.navigate('GigGallery', { gigId, gigTitle: gig?.title, isAdmin })}
               android_ripple={{ color: 'rgba(128,128,128,0.2)' }}
               style={({ pressed }) => [pressed && Platform.OS === 'ios' && { opacity: 0.7 }]}
               accessibilityRole="button"
@@ -1673,7 +1717,7 @@ export default function GigDetailScreen({ navigation, route }) {
                 style={[styles.mediaThumbnail, { backgroundColor: colors.bgTertiary }]}
                 onPress={() => {
                   if (item.type === 'image') {
-                    navigation.navigate('GigGallery', { gigId, gigTitle: gig?.title });
+                    navigation.navigate('GigGallery', { gigId, gigTitle: gig?.title, isAdmin });
                   } else if (item.url && isSafeUrl(item.url)) {
                     // video/audio/youtube/link — open externally, same
                     // fallback GigGalleryScreen uses. Previously only image
@@ -1682,7 +1726,9 @@ export default function GigDetailScreen({ navigation, route }) {
                     Linking.openURL(item.url).catch(() => {});
                   }
                 }}
+                onLongPress={canDeleteMedia(item) ? () => handleDeleteMedia(item) : undefined}
                 accessibilityRole="button"
+                accessibilityHint={canDeleteMedia(item) ? 'Long press to remove' : undefined}
                 accessibilityLabel={
                   item.type === 'video' ? 'Video, opens in player'
                     : item.type === 'audio' ? 'Audio, opens in player'
@@ -1710,6 +1756,11 @@ export default function GigDetailScreen({ navigation, route }) {
               </PressableRow>
             )}
           />
+        ) : null}
+        {gigMedia.slice(0, 6).some(canDeleteMedia) ? (
+          <Text maxFontSizeMultiplier={1.5} style={[styles.mediaHint, { color: colors.textMuted || colors.textSecondary }]}>
+            Touch and hold an attachment to remove it.
+          </Text>
         ) : null}
         <PressableRow
           style={[styles.addPhotosButton, { backgroundColor: colors.bgSecondary, borderColor: colors.border }]}
@@ -2161,6 +2212,7 @@ const styles = StyleSheet.create({
   paddingChipText: { fontSize: 12, fontWeight: '600' },
   mediaSectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   mediaStrip: { gap: 8, marginBottom: 10 },
+  mediaHint: { fontSize: 12, marginBottom: 10 },
   mediaThumbnail: { width: 80, height: 80, borderRadius: 8, overflow: 'hidden' },
   mediaThumbnailImage: { width: '100%', height: '100%' },
   videoOverlay: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center' },

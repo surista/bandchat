@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.04',
+    date: '2026-12-04',
+    items: [
+      { kind: 'added', text: 'Mobile: touch and hold a photo or other attachment on a calendar event to remove it (your own uploads, or any if you are an admin).' },
+    ],
+  },
+  {
     version: '1.08.03',
     date: '2026-12-02',
     items: [

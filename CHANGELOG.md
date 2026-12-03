@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.04] - 2026-12-04
+
+Mobile-only change. Lint passes; not tested on a device.
+
+### Added
+
+- **Mobile: remove an attachment from a calendar event.** Reported by Jeff/Chris: an image uploaded to an event could only be removed on the web (the × on the thumbnail in the edit form). Touch and hold an attachment — in the event's Attachments strip or in the gallery — to get a "Remove attachment?" confirmation. Available to the person who uploaded it and to workspace admins, matching the server rule; a short hint line appears when there is something you can remove. The strip also refreshes when you come back from the gallery. `mobile/src/screens/band/GigDetailScreen.js`, `GigGalleryScreen.js`.
+
 ## [1.08.03] - 2026-12-02
 
 Server-only change. The route module loads; not checked against a deployed band site.
