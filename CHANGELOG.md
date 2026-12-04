@@ -2,6 +2,20 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.06] - 2026-12-04
+
+Server-only change (plus website template v1.3.7). The route module loads and the template builds; not checked against a deployed band site, and no test request was sent.
+
+### Fixed
+
+- **Band website: song requests now go through BandChat, like the contact form.** The site's "Request a Song!" form sent its own email with the same flaws the contact form had. Template v1.3.7 hands the request to BandChat (`POST /api/website/api/:workspaceId/song-request`), which delivers it to the **Contact email** in the website settings (workspace admins when none is set) and tells the visitor when it could not be delivered. The endpoint no longer requires a name (the site's form doesn't ask for one), and both forms now share one delivery helper (`deliverWebsiteMail`). `server/src/routes/website.js`.
+
+### Changed
+
+- **Band website: the "Request a Song!" button now follows the Song Requests switch** in the website settings. It used to show regardless; it is hidden when the switch is off (template v1.3.7).
+
+Press **Upgrade Template** to rebuild a site.
+
 ## [1.08.05] - 2026-12-04
 
 Server-only change (plus website template v1.3.6). The route module loads and the template builds; not checked against a deployed band site, and no test message was sent.

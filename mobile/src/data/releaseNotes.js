@@ -16,6 +16,14 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.06',
+    date: '2026-12-04',
+    items: [
+      { kind: 'fixed', text: 'Band website: song requests now reach the contact email in your website settings. Press Upgrade Template to update your site.' },
+      { kind: 'changed', text: 'Band website: the "Request a Song!" button only shows when Song Requests is switched on in your website settings.' },
+    ],
+  },
+  {
     version: '1.08.05',
     date: '2026-12-04',
     items: [

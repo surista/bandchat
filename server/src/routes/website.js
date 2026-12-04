@@ -805,18 +805,69 @@ router.get('/api/:workspaceId/data', async (req, res) => {
   }
 });
 
+/**
+ * Email something a visitor submitted on the band's website to the band.
+ * Goes to the contact email in the website settings — the address the band
+ * chose and the one shown on the site's contact page — or to the workspace
+ * admins when none is set. Returns how many recipients it reached.
+ */
+async function deliverWebsiteMail(workspace, { subject, html, replyTo }) {
+  const config = workspace.websiteConfig;
+  const contactEmail = typeof config?.contactEmail === 'string' ? config.contactEmail.trim() : '';
+  let recipients;
+  if (contactEmail && EMAIL_REGEX.test(contactEmail)) {
+    recipients = [contactEmail];
+  } else {
+    const admins = await prisma.workspaceMember.findMany({
+      where: { workspaceId: workspace.id, role: 'ADMIN' },
+      include: { user: { select: { email: true } } },
+    });
+    recipients = [...new Set(admins.map((a) => a.user?.email).filter(Boolean))];
+  }
+
+  const bandName = config?.bandName || workspace.name;
+  let delivered = 0;
+  for (const to of recipients) {
+    if (!resend) {
+      console.log('[DEV] Website email would be sent to:', to);
+      delivered++;
+      continue;
+    }
+    try {
+      // The Resend SDK reports most failures in the returned `error` rather
+      // than throwing, so a bare await/catch reads as success.
+      const { error: sendError } = await resend.emails.send({
+        from: `${sanitizeHeader(bandName)} via BandChat <noreply@${process.env.RESEND_DOMAIN || 'resend.dev'}>`,
+        to,
+        ...(replyTo && { replyTo }),
+        subject,
+        html,
+      });
+      if (sendError) {
+        console.error('Failed to send website email:', sendError);
+      } else {
+        delivered++;
+      }
+    } catch (err) {
+      console.error('Failed to send website email:', err);
+    }
+  }
+  return delivered;
+}
+
 // POST /api/:workspaceId/song-request — public song request submission
 router.post('/api/:workspaceId/song-request', publicFormLimiter, async (req, res) => {
   try {
     const { workspaceId } = req.params;
-    const { songTitle, artist, submitterName, submitterEmail, notes } = req.body;
+    const { songTitle, artist, submitterEmail, notes } = req.body;
+    // The website's request form doesn't ask for a name.
+    const submitterName = typeof req.body.submitterName === 'string' && req.body.submitterName.trim()
+      ? req.body.submitterName
+      : 'Website visitor';
 
     // Validation
     if (!songTitle?.trim()) {
       return res.status(400).json({ error: 'Song title is required' });
-    }
-    if (!submitterName?.trim()) {
-      return res.status(400).json({ error: 'Your name is required' });
     }
     if (songTitle.length > MAX_STRING) {
       return res.status(400).json({ error: 'Song title too long (max 500 chars)' });
@@ -862,13 +913,7 @@ router.post('/api/:workspaceId/song-request', publicFormLimiter, async (req, res
       },
     });
 
-    // Get workspace admins for email
-    const admins = await prisma.workspaceMember.findMany({
-      where: { workspaceId, role: 'ADMIN' },
-      include: { user: { select: { email: true, displayName: true } } },
-    });
-
-    if (admins.length > 0) {
+    {
       const bandName = config?.bandName || workspace.name;
       const timestamp = new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
       const emailHtml = `
@@ -885,25 +930,22 @@ router.post('/api/:workspaceId/song-request', publicFormLimiter, async (req, res
           ${notes ? `
           <div style="background: #f3f4f6; border-radius: 8px; padding: 16px; margin: 16px 0;">
             <div style="color: #6b7280; font-size: 12px; margin-bottom: 4px;">Notes:</div>
-            <div style="color: #111827;">${escapeHtml(notes.trim())}</div>
+            <div style="color: #111827; white-space: pre-wrap;">${escapeHtml(notes.trim())}</div>
           </div>
           ` : ''}
           <p style="color: #9ca3af; font-size: 12px; margin-top: 24px;">This request was submitted through your ${escapeHtml(bandName)} website.</p>
         </div>
       `;
 
-      // Send email to each admin
-      for (const admin of admins) {
-        if (resend && admin.user.email) {
-          await resend.emails.send({
-            from: `${sanitizeHeader(bandName)} via BandChat <noreply@${process.env.RESEND_DOMAIN || 'resend.dev'}>`,
-            to: admin.user.email,
-            subject: `🎵 Song Request: ${sanitizeHeader(songTitle.trim().slice(0, 50))}`,
-            html: emailHtml,
-          }).catch(err => console.error('Failed to send song request email:', err));
-        } else if (!resend) {
-          console.log('[DEV] Song request email would be sent to:', admin.user.email);
-        }
+      const delivered = await deliverWebsiteMail(workspace, {
+        subject: `🎵 Song Request: ${sanitizeHeader(songTitle.trim().slice(0, 50))}`,
+        html: emailHtml,
+        replyTo: submitterEmail && EMAIL_REGEX.test(submitterEmail.trim()) ? submitterEmail.trim() : undefined,
+      });
+      // The request is stored either way, but nothing in BandChat lists the
+      // stored copies — email is the only way one reaches the band.
+      if (delivered === 0) {
+        return res.status(502).json({ error: 'Your request could not be delivered. Please contact the band directly.' });
       }
     }
 
@@ -972,25 +1014,8 @@ router.post('/api/:workspaceId/contact', publicFormLimiter, async (req, res) => 
       },
     });
 
-    // Deliver to the contact email set in the website settings — that is the
-    // address the band chose and the one shown on the site's contact page.
-    // Fall back to the workspace admins when none is set.
-    const contactEmail = typeof workspace.websiteConfig?.contactEmail === 'string'
-      ? workspace.websiteConfig.contactEmail.trim()
-      : '';
-    let recipients;
-    if (contactEmail && EMAIL_REGEX.test(contactEmail)) {
-      recipients = [contactEmail];
-    } else {
-      const admins = await prisma.workspaceMember.findMany({
-        where: { workspaceId, role: 'ADMIN' },
-        include: { user: { select: { email: true } } },
-      });
-      recipients = [...new Set(admins.map((a) => a.user?.email).filter(Boolean))];
-    }
-
     let delivered = 0;
-    if (recipients.length > 0) {
+    {
       const config = workspace.websiteConfig;
       const bandName = config?.bandName || workspace.name;
       const timestamp = new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
@@ -1012,31 +1037,11 @@ router.post('/api/:workspaceId/contact', publicFormLimiter, async (req, res) => 
         </div>
       `;
 
-      for (const to of recipients) {
-        if (!resend) {
-          console.log('[DEV] Contact email would be sent to:', to);
-          delivered++;
-          continue;
-        }
-        try {
-          // The Resend SDK reports most failures in the returned `error`
-          // rather than throwing, so a bare await/catch reads as success.
-          const { error: sendError } = await resend.emails.send({
-            from: `${sanitizeHeader(bandName)} via BandChat <noreply@${process.env.RESEND_DOMAIN || 'resend.dev'}>`,
-            to,
-            replyTo: email.trim(),
-            subject: subject ? `📬 ${sanitizeHeader(subject.trim().slice(0, 50))}` : `📬 Contact from ${sanitizeHeader(name.trim().slice(0, 30))}`,
-            html: emailHtml,
-          });
-          if (sendError) {
-            console.error('Failed to send contact email:', sendError);
-          } else {
-            delivered++;
-          }
-        } catch (err) {
-          console.error('Failed to send contact email:', err);
-        }
-      }
+      delivered = await deliverWebsiteMail(workspace, {
+        subject: subject ? `📬 ${sanitizeHeader(subject.trim().slice(0, 50))}` : `📬 Contact from ${sanitizeHeader(name.trim().slice(0, 30))}`,
+        html: emailHtml,
+        replyTo: email.trim(),
+      });
     }
 
     // The message is stored either way, but nobody reads the stored copy —
