@@ -2,6 +2,17 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.05] - 2026-12-04
+
+Server-only change (plus website template v1.3.6). The route module loads and the template builds; not checked against a deployed band site, and no test message was sent.
+
+### Fixed
+
+- **Band website: the contact form said "Message Sent" but nothing arrived.** Reported by Jeff/Chris. The site's own serverless function sent the email itself and never checked the mail provider's reply, so a rejected send still looked like a success; it also used a contact address captured when the site was first created, so one entered later was never picked up. Template v1.3.6 now hands the message to BandChat (`POST /api/website/api/:workspaceId/contact`), and that endpoint now delivers to the **Contact email** in the website settings (falling back to the workspace admins when none is set), checks the provider's reply, and returns an error to the visitor when nothing could be delivered. `server/src/routes/website.js`.
+- **Band website: line breaks in the band description were ignored**, so an English bio ran straight into the Japanese one. Template v1.3.6 keeps them on the home, About and footer text.
+
+Press **Upgrade Template** to rebuild a site with both fixes.
+
 ## [1.08.04] - 2026-12-04
 
 Mobile-only change. Lint passes; not tested on a device.

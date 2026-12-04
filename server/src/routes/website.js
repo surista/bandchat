@@ -972,13 +972,25 @@ router.post('/api/:workspaceId/contact', publicFormLimiter, async (req, res) => 
       },
     });
 
-    // Get workspace admins for email
-    const admins = await prisma.workspaceMember.findMany({
-      where: { workspaceId, role: 'ADMIN' },
-      include: { user: { select: { email: true, displayName: true } } },
-    });
+    // Deliver to the contact email set in the website settings — that is the
+    // address the band chose and the one shown on the site's contact page.
+    // Fall back to the workspace admins when none is set.
+    const contactEmail = typeof workspace.websiteConfig?.contactEmail === 'string'
+      ? workspace.websiteConfig.contactEmail.trim()
+      : '';
+    let recipients;
+    if (contactEmail && EMAIL_REGEX.test(contactEmail)) {
+      recipients = [contactEmail];
+    } else {
+      const admins = await prisma.workspaceMember.findMany({
+        where: { workspaceId, role: 'ADMIN' },
+        include: { user: { select: { email: true } } },
+      });
+      recipients = [...new Set(admins.map((a) => a.user?.email).filter(Boolean))];
+    }
 
-    if (admins.length > 0) {
+    let delivered = 0;
+    if (recipients.length > 0) {
       const config = workspace.websiteConfig;
       const bandName = config?.bandName || workspace.name;
       const timestamp = new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
@@ -1000,20 +1012,38 @@ router.post('/api/:workspaceId/contact', publicFormLimiter, async (req, res) => 
         </div>
       `;
 
-      // Send email to each admin
-      for (const admin of admins) {
-        if (resend && admin.user.email) {
-          await resend.emails.send({
+      for (const to of recipients) {
+        if (!resend) {
+          console.log('[DEV] Contact email would be sent to:', to);
+          delivered++;
+          continue;
+        }
+        try {
+          // The Resend SDK reports most failures in the returned `error`
+          // rather than throwing, so a bare await/catch reads as success.
+          const { error: sendError } = await resend.emails.send({
             from: `${sanitizeHeader(bandName)} via BandChat <noreply@${process.env.RESEND_DOMAIN || 'resend.dev'}>`,
-            to: admin.user.email,
+            to,
             replyTo: email.trim(),
             subject: subject ? `📬 ${sanitizeHeader(subject.trim().slice(0, 50))}` : `📬 Contact from ${sanitizeHeader(name.trim().slice(0, 30))}`,
             html: emailHtml,
-          }).catch(err => console.error('Failed to send contact email:', err));
-        } else if (!resend) {
-          console.log('[DEV] Contact email would be sent to:', admin.user.email);
+          });
+          if (sendError) {
+            console.error('Failed to send contact email:', sendError);
+          } else {
+            delivered++;
+          }
+        } catch (err) {
+          console.error('Failed to send contact email:', err);
         }
       }
+    }
+
+    // The message is stored either way, but nobody reads the stored copy —
+    // email is the only way it reaches the band. Tell the visitor when it
+    // didn't go out so they can use the address on the page instead.
+    if (delivered === 0) {
+      return res.status(502).json({ error: 'Your message could not be delivered. Please email the band directly.' });
     }
 
     res.status(201).json({ message: 'Message sent successfully' });

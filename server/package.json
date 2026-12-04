@@ -1,6 +1,6 @@
 {
   "name": "bandchat-server",
-  "version": "1.08.04",
+  "version": "1.08.05",
   "description": "BandChat backend API",
   "main": "src/index.js",
   "type": "module",

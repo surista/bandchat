@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.05',
+    date: '2026-12-04',
+    items: [
+      { kind: 'fixed', text: 'Band website: contact form messages now reach the contact email in your website settings, and line breaks in the band description are kept. Press Upgrade Template to update your site.' },
+    ],
+  },
+  {
     version: '1.08.04',
     date: '2026-12-04',
     items: [
