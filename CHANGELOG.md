@@ -2,6 +2,19 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.07] - 2026-12-05
+
+Web build and lint pass and the server modules load; not tested in a browser or on a device. Adds one nullable column (`Workspace.contactEmail`), applied by `prisma db push` on deploy.
+
+### Added
+
+- **Support now has two separate contacts: the workspace's admins and BandChat.** Settings → Support used to show a single "Contact Support" row pointing at `admin@bandchat.app`, so questions about a band (gigs, rehearsals, membership) had nowhere obvious to go. It now shows:
+  - **Questions about {workspace}** — emails the workspace's contact email. When none is set, it opens a direct message with an admin instead (a picker when there are several).
+  - **Questions about BandChat** — `admin@bandchat.app`, for the app, accounts and billing.
+- **Workspace contact email.** Admins set it under Workspace defaults (web: Settings → Workspace; mobile: Settings → Workspace Defaults). If it's blank the Support row uses the band website's contact email when there is one. Website contact-form and song-request messages now fall back to it too (website contact email → workspace contact email → admins).
+
+`server/prisma/schema.prisma`, `server/src/routes/workspaces.js`, `server/src/routes/website.js`, `client/src/components/channels/SettingsModal.jsx`, `Sidebar.jsx`, `mobile/src/screens/settings/SettingsScreen.js`.
+
 ## [1.08.06] - 2026-12-04
 
 Server-only change (plus website template v1.3.7). The route module loads and the template builds; not checked against a deployed band site, and no test request was sent.

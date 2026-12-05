@@ -1564,6 +1564,7 @@ function Sidebar({
         user={user}
         onLogout={onLogout}
         onRefreshWorkspace={onRefreshWorkspace}
+        onStartDM={onStartDM}
       />
 
       {/* Member Profile Modal */}

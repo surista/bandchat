@@ -111,6 +111,9 @@ model Workspace {
   defaultEndTime   String  @default("21:00")
   defaultVenue     String?
   avatarUrl        String?
+  // Where members (and website visitors, when the website has no contact
+  // email of its own) can reach the people who run this workspace.
+  contactEmail     String?
 
   // Seconds of padding added after each song in setlist totals (0–300). Used
   // by setlist duration helpers on both web + mobile. 15s default matches

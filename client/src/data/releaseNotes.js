@@ -16,6 +16,14 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.07',
+    date: '2026-12-05',
+    items: [
+      { kind: 'added', text: 'Settings → Support now has two contacts: "Questions about your band" goes to your workspace admins (by email, or a direct message if no email is set), and "Questions about BandChat" goes to BandChat support.' },
+      { kind: 'added', text: 'Admins can set a workspace contact email under Workspace defaults.' },
+    ],
+  },
+  {
     version: '1.08.06',
     date: '2026-12-04',
     items: [

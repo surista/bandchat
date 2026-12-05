@@ -808,12 +808,15 @@ router.get('/api/:workspaceId/data', async (req, res) => {
 /**
  * Email something a visitor submitted on the band's website to the band.
  * Goes to the contact email in the website settings — the address the band
- * chose and the one shown on the site's contact page — or to the workspace
- * admins when none is set. Returns how many recipients it reached.
+ * chose and the one shown on the site's contact page — then the workspace's
+ * own contact email, then the workspace admins. Returns how many recipients
+ * it reached.
  */
 async function deliverWebsiteMail(workspace, { subject, html, replyTo }) {
   const config = workspace.websiteConfig;
-  const contactEmail = typeof config?.contactEmail === 'string' ? config.contactEmail.trim() : '';
+  const contactEmail = (typeof config?.contactEmail === 'string' && config.contactEmail.trim())
+    || (typeof workspace.contactEmail === 'string' && workspace.contactEmail.trim())
+    || '';
   let recipients;
   if (contactEmail && EMAIL_REGEX.test(contactEmail)) {
     recipients = [contactEmail];
@@ -888,7 +891,7 @@ router.post('/api/:workspaceId/song-request', publicFormLimiter, async (req, res
     // Workspace must exist and not be deleted
     const workspace = await prisma.workspace.findFirst({
       where: { id: workspaceId, deletedAt: null },
-      select: { id: true, name: true, websiteConfig: true },
+      select: { id: true, name: true, websiteConfig: true, contactEmail: true },
     });
 
     if (!workspace) {
@@ -993,7 +996,7 @@ router.post('/api/:workspaceId/contact', publicFormLimiter, async (req, res) => 
     // Workspace must exist and not be deleted
     const workspace = await prisma.workspace.findFirst({
       where: { id: workspaceId, deletedAt: null },
-      select: { id: true, name: true, websiteConfig: true, websiteEnabled: true },
+      select: { id: true, name: true, websiteConfig: true, websiteEnabled: true, contactEmail: true },
     });
 
     // The form only exists on a band's published website. Without this check

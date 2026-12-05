@@ -358,6 +358,18 @@ router.put('/:workspaceId', authenticate, isWorkspaceAdmin, async (req, res) => 
   try {
     const { name, currency, defaultEventType, defaultStartTime, defaultEndTime, defaultVenue, avatarUrl, transitionPaddingSecs } = req.body;
 
+    // Optional workspace contact email; an empty value clears it.
+    let contactEmail;
+    if (req.body.contactEmail !== undefined) {
+      if (req.body.contactEmail !== null && typeof req.body.contactEmail !== 'string') {
+        return res.status(400).json({ error: 'Invalid contact email' });
+      }
+      contactEmail = (req.body.contactEmail || '').trim() || null;
+      if (contactEmail && (contactEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail))) {
+        return res.status(400).json({ error: 'Please enter a valid contact email address' });
+      }
+    }
+
     if (name && name.trim().length > 100) {
       return res.status(400).json({ error: 'Workspace name must be 100 characters or less' });
     }
@@ -406,6 +418,7 @@ router.put('/:workspaceId', authenticate, isWorkspaceAdmin, async (req, res) => 
         ...(defaultVenue !== undefined && { defaultVenue: defaultVenue || null }),
         ...(avatarUrl !== undefined && { avatarUrl: avatarUrl || null }),
         ...(transitionPaddingSecs !== undefined && { transitionPaddingSecs: Number(transitionPaddingSecs) }),
+        ...(contactEmail !== undefined && { contactEmail }),
       }
     });
 

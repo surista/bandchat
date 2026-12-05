@@ -99,6 +99,13 @@ export default function SettingsScreen({ navigation, route }) {
   const [wsStartTime, setWsStartTime] = useState('19:00');
   const [wsEndTime, setWsEndTime] = useState('21:00');
   const [wsVenue, setWsVenue] = useState('');
+  const [wsContactEmail, setWsContactEmail] = useState('');
+  // Support section: where a question about this workspace goes — the
+  // workspace contact email (or its website's), else a DM to an admin.
+  const [websiteContactEmail, setWebsiteContactEmail] = useState('');
+  const [savedContactEmail, setSavedContactEmail] = useState('');
+  const [otherAdmins, setOtherAdmins] = useState([]);
+  const [showAdminSheet, setShowAdminSheet] = useState(false);
   const [wsTransitionPadding, setWsTransitionPadding] = useState(15);
   const [savingDefaults, setSavingDefaults] = useState(false);
 
@@ -116,6 +123,10 @@ export default function SettingsScreen({ navigation, route }) {
         setWsStartTime(ws.defaultStartTime || '19:00');
         setWsEndTime(ws.defaultEndTime || '21:00');
         setWsVenue(ws.defaultVenue || '');
+        setWsContactEmail(ws.contactEmail || '');
+        setSavedContactEmail(ws.contactEmail || '');
+        setWebsiteContactEmail(typeof ws.websiteConfig?.contactEmail === 'string' ? ws.websiteConfig.contactEmail : '');
+        setOtherAdmins((ws.members || []).filter(m => m.role === 'ADMIN' && m.userId !== user?.id));
         setWsTransitionPadding(typeof ws.transitionPaddingSecs === 'number' ? ws.transitionPaddingSecs : 15);
         setEffectivePlan(ws.effectivePlan || 'FREE');
       } catch {
@@ -208,8 +219,10 @@ export default function SettingsScreen({ navigation, route }) {
         defaultStartTime: wsStartTime,
         defaultEndTime: wsEndTime,
         defaultVenue: wsVenue || null,
+        contactEmail: wsContactEmail.trim(),
         transitionPaddingSecs: wsTransitionPadding,
       });
+      setSavedContactEmail(wsContactEmail.trim());
       successNotification();
       toast.success('Workspace defaults updated');
       setShowDefaultsModal(false);
@@ -218,7 +231,36 @@ export default function SettingsScreen({ navigation, route }) {
     } finally {
       setSavingDefaults(false);
     }
-  }, [workspaceId, wsCurrency, wsEventType, wsStartTime, wsEndTime, wsVenue, wsTransitionPadding, toast]);
+  }, [workspaceId, wsCurrency, wsEventType, wsStartTime, wsEndTime, wsVenue, wsContactEmail, wsTransitionPadding, toast]);
+
+  const workspaceContactEmail = (savedContactEmail || websiteContactEmail || '').trim();
+
+  const openAdminDM = useCallback(async (member) => {
+    try {
+      const dm = await api.createOrGetDM(workspaceId, [member.userId]);
+      navigation.navigate('Channel', {
+        channel: { ...dm, displayName: member.user?.displayName || 'Admin', isDM: true },
+        workspaceId,
+      });
+    } catch (err) {
+      Alert.alert('Error', err.message || 'Failed to open conversation');
+    }
+  }, [workspaceId, navigation]);
+
+  const handleContactWorkspace = useCallback(() => {
+    if (workspaceContactEmail) {
+      const subject = encodeURIComponent(`Question about ${workspaceName || 'the workspace'}`);
+      Linking.openURL(`mailto:${workspaceContactEmail}?subject=${subject}`).catch(() => {
+        Alert.alert('No mail app', `Email ${workspaceContactEmail} from your mail app.`);
+      });
+      return;
+    }
+    if (otherAdmins.length === 1) {
+      openAdminDM(otherAdmins[0]);
+    } else if (otherAdmins.length > 1) {
+      setShowAdminSheet(true);
+    }
+  }, [workspaceContactEmail, workspaceName, otherAdmins, openAdminDM]);
 
   const handlePickWsAvatar = useCallback(async () => {
     // Android's system photo picker (used by launchImageLibraryAsync on 13+)
@@ -530,9 +572,26 @@ export default function SettingsScreen({ navigation, route }) {
         {/* Support */}
         <SectionHeader title="SUPPORT" colors={colors} />
         <View style={styles.group}>
+          {/* Two different audiences: the people who run this workspace,
+              and the people who run BandChat. */}
+          {(workspaceContactEmail || otherAdmins.length > 0) ? (
+            <>
+              <SettingsRow
+                icon="people-outline"
+                label={`Questions about ${workspaceName || 'this workspace'}`}
+                subtitle={workspaceContactEmail
+                  || (otherAdmins.length === 1
+                    ? `Message ${otherAdmins[0].user?.displayName || 'the admin'}`
+                    : 'Message an admin')}
+                onPress={handleContactWorkspace}
+                colors={colors}
+              />
+              <View style={[styles.separator, { backgroundColor: colors.border }]} />
+            </>
+          ) : null}
           <SettingsRow
             icon="mail-outline"
-            label="Contact Support"
+            label="Questions about BandChat"
             subtitle="admin@bandchat.app"
             onPress={() => Linking.openURL('mailto:admin@bandchat.app?subject=BandChat Support')}
             colors={colors}
@@ -758,6 +817,25 @@ export default function SettingsScreen({ navigation, route }) {
               editable={!savingDefaults}
             />
 
+            {/* Contact email */}
+            <Text style={[styles.modalLabel, { color: colors.textSecondary, marginTop: 16 }]} maxFontSizeMultiplier={1.5}>Contact Email</Text>
+            <TextInput
+              style={[styles.modalInput, { backgroundColor: colors.bgTertiary, color: colors.textPrimary, borderColor: colors.border }]}
+              value={wsContactEmail}
+              onChangeText={setWsContactEmail}
+              placeholder="e.g. info@yourband.com"
+              placeholderTextColor={colors.textSecondary}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={254}
+              editable={!savingDefaults}
+              accessibilityLabel="Workspace contact email"
+            />
+            <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 4 }} maxFontSizeMultiplier={1.5}>
+              Where members can send questions about this workspace. Leave blank and they can message an admin instead.
+            </Text>
+
             {/* Transition padding between songs */}
             <Text style={[styles.modalLabel, { color: colors.textSecondary, marginTop: 16 }]} maxFontSizeMultiplier={1.5}>Transition Between Songs</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollContent}>
@@ -811,6 +889,15 @@ export default function SettingsScreen({ navigation, route }) {
         </KeyboardAvoidingView>
       </Modal>
 
+      <ActionSheet
+        visible={showAdminSheet}
+        title={`Message an admin of ${workspaceName || 'this workspace'}`}
+        actions={otherAdmins.map(m => ({
+          label: m.user?.displayName || 'Admin',
+          onPress: () => openAdminDM(m),
+        }))}
+        onClose={() => setShowAdminSheet(false)}
+      />
       <ActionSheet
         visible={showDensitySheet}
         title="Message Density"

@@ -27,7 +27,7 @@ import WhatsNewModal from '../common/WhatsNewModal';
 // If these values change, update both locations.
 const FREE_THEME_IDS = ['default', 'midnight', 'ocean'];
 
-function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWorkspace }) {
+function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWorkspace, onStartDM }) {
   const navigate = useNavigate();
   const { updateUser } = useAuth();
   const { currentTheme, setTheme, themes, mode, toggleMode, globalTheme, setGlobalTheme, setWorkspaceTheme, getWorkspaceTheme } = useTheme();
@@ -99,6 +99,7 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
   const [wsStartTime, setWsStartTime] = useState(workspace?.defaultStartTime || '19:00');
   const [wsEndTime, setWsEndTime] = useState(workspace?.defaultEndTime || '21:00');
   const [wsVenue, setWsVenue] = useState(workspace?.defaultVenue || '');
+  const [wsContactEmail, setWsContactEmail] = useState(workspace?.contactEmail || '');
   const [wsTransitionPadding, setWsTransitionPadding] = useState(
     typeof workspace?.transitionPaddingSecs === 'number' ? workspace.transitionPaddingSecs : 15
   );
@@ -127,6 +128,7 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
       setWsStartTime(workspace?.defaultStartTime || '19:00');
       setWsEndTime(workspace?.defaultEndTime || '21:00');
       setWsVenue(workspace?.defaultVenue || '');
+      setWsContactEmail(workspace?.contactEmail || '');
       setWsTransitionPadding(
         typeof workspace?.transitionPaddingSecs === 'number' ? workspace.transitionPaddingSecs : 15
       );
@@ -170,6 +172,14 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
   }, [settingsTab, workspace?.id]);
 
   const isAdmin = useIsAdmin(workspace);
+  // Support tab: where a question about this workspace goes. The workspace's
+  // own contact email first, then the one set for its band website; with
+  // neither, members message an admin directly.
+  const isWorkspaceAdmin = isAdmin;
+  const workspaceContactEmail = (workspace?.contactEmail || workspace?.websiteConfig?.contactEmail || '').trim();
+  const otherAdmins = (workspace?.members || []).filter(
+    (m) => m.role === 'ADMIN' && m.userId !== user?.id
+  );
 
   const loadBandMembers = async () => {
     setBandMembersLoading(true);
@@ -1465,6 +1475,22 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
                           <input type="text" value={wsVenue} onChange={(e) => setWsVenue(e.target.value)} className="modal-input" placeholder="e.g., Ebisu Noah" />
                         </div>
                         <div>
+                          <label className="modal-label" htmlFor="ws-contact-email">Contact Email</label>
+                          <input
+                            id="ws-contact-email"
+                            type="email"
+                            value={wsContactEmail}
+                            onChange={(e) => setWsContactEmail(e.target.value)}
+                            className="modal-input"
+                            placeholder="e.g., info@yourband.com"
+                            maxLength={254}
+                            autoComplete="off"
+                          />
+                          <div className="text-xs text-[var(--color-text-muted)] mt-1">
+                            Where members can send questions about {workspace?.name || 'this workspace'} (shown under Settings → Support). Leave blank and members can message an admin directly instead.
+                          </div>
+                        </div>
+                        <div>
                           <label className="modal-label">Transition Time Between Songs</label>
                           <select
                             value={wsTransitionPadding}
@@ -1499,6 +1525,7 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
                                 defaultStartTime: wsStartTime,
                                 defaultEndTime: wsEndTime,
                                 defaultVenue: wsVenue,
+                                contactEmail: wsContactEmail.trim(),
                                 transitionPaddingSecs: wsTransitionPadding
                               });
                               setWsDefaultsSaved(true);
@@ -1814,14 +1841,61 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
                   </div>
 
                   <div className="bg-[var(--color-modal-card)] rounded-lg p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-[var(--color-text-secondary)]">Support Email</span>
-                      <a
-                        href="mailto:admin@bandchat.app?subject=BandChat Support"
-                        className="text-sm text-[var(--color-primary)] hover:underline"
-                      >
-                        admin@bandchat.app
-                      </a>
+                    {/* Two different audiences: the people who run this
+                        workspace, and the people who run BandChat. */}
+                    <div>
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm text-[var(--color-text-secondary)]">
+                          Questions about {workspace?.name || 'this workspace'}
+                        </span>
+                        {workspaceContactEmail ? (
+                          <a
+                            href={`mailto:${workspaceContactEmail}?subject=${encodeURIComponent(`Question about ${workspace?.name || 'the workspace'}`)}`}
+                            className="text-sm text-[var(--color-primary)] hover:underline break-all text-right"
+                          >
+                            {workspaceContactEmail}
+                          </a>
+                        ) : otherAdmins.length === 0 ? (
+                          <span className="text-sm text-[var(--color-text-muted)] text-right">
+                            {isWorkspaceAdmin ? 'You are the admin — add a contact email in Workspace settings' : 'No admin to contact'}
+                          </span>
+                        ) : null}
+                      </div>
+                      {!workspaceContactEmail && otherAdmins.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {otherAdmins.map((m) => (
+                            <button
+                              key={m.userId}
+                              type="button"
+                              className="text-sm px-3 py-1.5 rounded-lg bg-[var(--color-bg-tertiary)] text-[var(--color-primary)] hover:opacity-80"
+                              onClick={() => {
+                                if (onStartDM) onStartDM(m.userId);
+                                onClose();
+                              }}
+                            >
+                              Message {m.user?.displayName || 'admin'}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="text-xs text-[var(--color-text-muted)] mt-1">
+                        Gigs, rehearsals, membership — anything about this band goes to its admins.
+                      </div>
+                    </div>
+                    <div className="border-t border-[var(--color-modal-border)]" />
+                    <div>
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm text-[var(--color-text-secondary)]">Questions about BandChat</span>
+                        <a
+                          href="mailto:admin@bandchat.app?subject=BandChat Support"
+                          className="text-sm text-[var(--color-primary)] hover:underline"
+                        >
+                          admin@bandchat.app
+                        </a>
+                      </div>
+                      <div className="text-xs text-[var(--color-text-muted)] mt-1">
+                        Problems with the app, your account or billing.
+                      </div>
                     </div>
                     <div className="border-t border-[var(--color-modal-border)]" />
                     <div className="flex items-center justify-between">
