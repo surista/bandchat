@@ -2108,6 +2108,13 @@ class ApiService {
     });
   }
 
+  async changeWebsiteAddress(workspaceId, subdomain) {
+    return this.request(`/website/${workspaceId}/address`, {
+      method: 'PUT',
+      body: JSON.stringify({ subdomain }),
+    });
+  }
+
   async deleteWebsite(workspaceId) {
     return this.request(`/website/${workspaceId}`, {
       method: 'DELETE',

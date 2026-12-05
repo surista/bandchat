@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.08',
+    date: '2026-12-05',
+    items: [
+      { kind: 'added', text: 'Band website: admins can now change the site\'s address (Website settings → Change address). The old address keeps working and redirects to the new one.' },
+    ],
+  },
+  {
     version: '1.08.07',
     date: '2026-12-05',
     items: [

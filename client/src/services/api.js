@@ -2007,6 +2007,13 @@ export class ApiService {
       method: 'POST',
     });
   }
+
+  async changeWebsiteAddress(workspaceId, subdomain) {
+    return this.request(`/website/${workspaceId}/address`, {
+      method: 'PUT',
+      body: JSON.stringify({ subdomain }),
+    });
+  }
 }
 
 export const api = new ApiService();

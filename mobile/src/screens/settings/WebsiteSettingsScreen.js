@@ -54,6 +54,11 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  // Change-address form (moves the site to a new <name>.bandchat.app)
+  const [showAddressForm, setShowAddressForm] = useState(false);
+  const [addressInput, setAddressInput] = useState('');
+  const [addressError, setAddressError] = useState('');
+  const [changingAddress, setChangingAddress] = useState(false);
   const [websiteData, setWebsiteData] = useState(null);
 
   // Config form — band identity
@@ -330,6 +335,40 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
     } finally { setDeploying(false); }
   }, [workspaceId, bandName, tagline, description, location, genre, founded, contactEmail, primaryColor, secondaryColor, instagram, facebook, youtube, spotify, showSongs, showArchive, showSetlists, showTimeline, showMedia, showStats, showSongRequests, showTrivia, seoTitle, seoDescription, logoUrl, heroImageUrl, template]);
 
+  // Only sites on a bandchat.app address can be moved from here.
+  const SITE_SUFFIX = '.bandchat.app';
+  const currentHost = (websiteData?.websiteUrl || '').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const canChangeAddress = currentHost.endsWith(SITE_SUFFIX);
+  const currentSiteName = canChangeAddress ? currentHost.slice(0, -SITE_SUFFIX.length) : '';
+  const cleanedAddress = addressInput.trim().toLowerCase();
+  const addressLooksValid = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(cleanedAddress) && !cleanedAddress.includes('--');
+  const canSubmitAddress = addressLooksValid && cleanedAddress !== currentSiteName && !changingAddress;
+
+  const handleChangeAddress = useCallback(async () => {
+    if (!addressLooksValid || cleanedAddress === currentSiteName) return;
+    setChangingAddress(true);
+    setAddressError('');
+    try {
+      const result = await api.changeWebsiteAddress(workspaceId, cleanedAddress);
+      setWebsiteData(prev => (prev ? {
+        ...prev,
+        websiteUrl: result.websiteUrl,
+        websiteStatus: result.websiteStatus ?? prev.websiteStatus,
+        websiteDeployedAt: result.websiteDeployedAt ?? prev.websiteDeployedAt,
+      } : prev));
+      setShowAddressForm(false);
+      setAddressInput('');
+      successNotification();
+      toast.success(result.oldAddressRedirects === false
+        ? 'Address changed. The old address still shows the site too.'
+        : 'Address changed. The old address now redirects to the new one.');
+    } catch (err) {
+      setAddressError(err.message || 'Could not change the address');
+    } finally {
+      setChangingAddress(false);
+    }
+  }, [workspaceId, cleanedAddress, addressLooksValid, currentSiteName, toast]);
+
   const handleSync = useCallback(async () => {
     setSyncing(true);
     try {
@@ -417,6 +456,71 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
               <TouchableOpacity disabled={isRebuilding} onPress={() => isSafeUrl(websiteData.websiteUrl) && Linking.openURL(websiteData.websiteUrl)}>
                 <Text style={[styles.urlText, { color: isRebuilding ? colors.textSecondary : colors.primary }]}>{websiteData.websiteUrl}</Text>
               </TouchableOpacity>
+              {canChangeAddress && !isRebuilding && !showAddressForm ? (
+                <TouchableOpacity
+                  onPress={() => { setAddressInput(''); setAddressError(''); setShowAddressForm(true); }}
+                  style={styles.changeAddressLink}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Change website address"
+                >
+                  <Text style={{ color: colors.primary, fontSize: 14, fontWeight: '600' }} maxFontSizeMultiplier={1.5}>Change address</Text>
+                </TouchableOpacity>
+              ) : null}
+              {canChangeAddress && showAddressForm ? (
+                <View style={styles.addressForm}>
+                  <Text style={[styles.label, { color: colors.textSecondary, marginTop: 0 }]} maxFontSizeMultiplier={1.5}>New address</Text>
+                  <View style={styles.addressInputRow}>
+                    <TextInput
+                      style={[styles.input, { flex: 1, backgroundColor: colors.bgTertiary, color: colors.textPrimary, borderColor: colors.border }]}
+                      value={addressInput}
+                      onChangeText={(t) => { setAddressInput(t); setAddressError(''); }}
+                      placeholder={currentSiteName}
+                      placeholderTextColor={colors.textSecondary}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      spellCheck={false}
+                      keyboardType="url"
+                      maxLength={40}
+                      autoFocus
+                      editable={!changingAddress}
+                      returnKeyType="done"
+                      onSubmitEditing={handleChangeAddress}
+                      accessibilityLabel="New website address"
+                    />
+                    <Text style={{ color: colors.textSecondary, fontSize: 14, marginLeft: 6 }} maxFontSizeMultiplier={1.5}>{SITE_SUFFIX}</Text>
+                  </View>
+                  <Text style={[styles.deployedAt, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
+                    3–40 lowercase letters, numbers or hyphens. The current address keeps working and redirects to the new one. The site rebuilds, which takes a minute or two.
+                  </Text>
+                  {addressError ? (
+                    <Text style={{ color: '#ef4444', fontSize: 14, marginTop: 6 }} accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.5}>{addressError}</Text>
+                  ) : null}
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      style={[styles.actionBtn, { backgroundColor: colors.primary }, !canSubmitAddress && { opacity: 0.5 }]}
+                      onPress={handleChangeAddress}
+                      disabled={!canSubmitAddress}
+                      accessibilityRole="button"
+                      accessibilityLabel="Change address"
+                      accessibilityState={{ disabled: !canSubmitAddress }}
+                    >
+                      {changingAddress
+                        ? <ActivityIndicator size="small" color={colors.primaryText} />
+                        : <Text style={[styles.actionBtnText, { color: colors.primaryText }]}>Change address</Text>}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.actionBtn, { backgroundColor: colors.bgTertiary }]}
+                      onPress={() => setShowAddressForm(false)}
+                      disabled={changingAddress}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel"
+                    >
+                      <Text style={[styles.actionBtnText, { color: colors.textPrimary }]}>Cancel</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : null}
               {isRebuilding ? (
                 <Text style={[styles.deployedAt, { color: colors.textSecondary }]}>This usually takes a minute or two. The link opens once the build has finished.</Text>
               ) : websiteData.websiteDeployedAt && (
@@ -700,6 +804,9 @@ const styles = StyleSheet.create({
   statusDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#22c55e', marginRight: 8 },
   statusText: { fontSize: 14, fontWeight: '700' },
   urlText: { fontSize: 16, fontWeight: '600', marginBottom: 4 },
+  changeAddressLink: { alignSelf: 'flex-start', paddingVertical: 6, marginBottom: 4 },
+  addressForm: { marginTop: 8, marginBottom: 8 },
+  addressInputRow: { flexDirection: 'row', alignItems: 'center' },
   deployedAt: { fontSize: 12, marginTop: 4 },
   actionRow: { flexDirection: 'row', gap: 10, marginTop: 16 },
   actionBtn: { flex: 1, paddingVertical: 12, borderRadius: 8, alignItems: 'center' },

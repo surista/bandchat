@@ -66,6 +66,11 @@ export default function WebsiteTab({ workspace }) {
   const [loading, setLoading] = useState(true);
   const [deploying, setDeploying] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  // Change-address form (moves the site to a new <name>.bandchat.app)
+  const [showAddressForm, setShowAddressForm] = useState(false);
+  const [addressInput, setAddressInput] = useState('');
+  const [addressError, setAddressError] = useState('');
+  const [changingAddress, setChangingAddress] = useState(false);
   const [websiteData, setWebsiteData] = useState(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -478,6 +483,39 @@ export default function WebsiteTab({ workspace }) {
   // Provisioned sites keep their status card while a build is running; the
   // "Setting up" banner is for the first deploy request itself.
   const isRebuilding = !!websiteData?.websiteEnabled && isBuilding;
+
+  // Only sites on a bandchat.app address can be moved from here.
+  const SITE_SUFFIX = '.bandchat.app';
+  const currentHost = (websiteData?.websiteUrl || '').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const canChangeAddress = currentHost.endsWith(SITE_SUFFIX);
+  const currentSiteName = canChangeAddress ? currentHost.slice(0, -SITE_SUFFIX.length) : '';
+  const cleanedAddress = addressInput.trim().toLowerCase();
+  const addressLooksValid = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(cleanedAddress) && !cleanedAddress.includes('--');
+
+  const handleChangeAddress = async (e) => {
+    e.preventDefault();
+    if (!addressLooksValid || cleanedAddress === currentSiteName) return;
+    setChangingAddress(true);
+    setAddressError('');
+    try {
+      const result = await api.changeWebsiteAddress(workspace.id, cleanedAddress);
+      setWebsiteData(prev => (prev ? {
+        ...prev,
+        websiteUrl: result.websiteUrl,
+        websiteStatus: result.websiteStatus ?? prev.websiteStatus,
+        websiteDeployedAt: result.websiteDeployedAt ?? prev.websiteDeployedAt,
+      } : prev));
+      setShowAddressForm(false);
+      setAddressInput('');
+      toast.success(result.oldAddressRedirects === false
+        ? 'Address changed. The old address still shows the site too.'
+        : 'Address changed. The old address now redirects to the new one.');
+    } catch (err) {
+      setAddressError(err.message || 'Could not change the address');
+    } finally {
+      setChangingAddress(false);
+    }
+  };
   const isDeployed = websiteData?.websiteEnabled && (websiteData?.websiteStatus === 'active' || isRebuilding);
   const isDeployingStatus = isBuilding && !isRebuilding;
   // "Errored but already provisioned" — a deploy got far enough to create
@@ -519,6 +557,63 @@ export default function WebsiteTab({ workspace }) {
             >
               {websiteData.websiteUrl}
             </a>
+          )}
+          {canChangeAddress && !isRebuilding && !showAddressForm && (
+            <div className="mt-2">
+              <button
+                type="button"
+                className="text-sm text-[var(--color-primary)] hover:underline min-h-[32px]"
+                onClick={() => { setAddressInput(''); setAddressError(''); setShowAddressForm(true); }}
+              >
+                Change address
+              </button>
+            </div>
+          )}
+          {canChangeAddress && showAddressForm && (
+            <form onSubmit={handleChangeAddress} className="mt-3 space-y-2">
+              <label htmlFor="website-address" className="block text-sm text-[var(--color-text-secondary)]">
+                New address
+              </label>
+              <div className="flex items-center gap-1 flex-wrap">
+                <input
+                  id="website-address"
+                  type="text"
+                  value={addressInput}
+                  onChange={(e) => { setAddressInput(e.target.value); setAddressError(''); }}
+                  className="modal-input flex-1 min-w-[10rem]"
+                  placeholder={currentSiteName}
+                  maxLength={40}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoFocus
+                  disabled={changingAddress}
+                  aria-describedby="website-address-help"
+                />
+                <span className="text-sm text-[var(--color-text-muted)]">{SITE_SUFFIX}</span>
+              </div>
+              <p id="website-address-help" className="text-xs text-[var(--color-text-muted)]">
+                3–40 lowercase letters, numbers or hyphens. The current address will keep working and redirect to the new one. The site rebuilds, which takes a minute or two.
+              </p>
+              {addressError && <p className="text-sm text-red-400" role="alert">{addressError}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  className="btn bg-[var(--color-primary)] hover:opacity-90 text-white min-h-[40px] px-4 text-sm disabled:opacity-50"
+                  disabled={changingAddress || !addressLooksValid || cleanedAddress === currentSiteName}
+                >
+                  {changingAddress ? 'Changing…' : 'Change address'}
+                </button>
+                <button
+                  type="button"
+                  className="btn min-h-[40px] px-4 text-sm text-[var(--color-text-secondary)]"
+                  onClick={() => setShowAddressForm(false)}
+                  disabled={changingAddress}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
           )}
           {isRebuilding && (
             <p className="text-xs text-[var(--color-text-muted)] mt-2">

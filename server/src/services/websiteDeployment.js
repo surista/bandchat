@@ -356,7 +356,7 @@ export async function createVercelProject(repoName, bandSlug) {
 /**
  * Set environment variables on the Vercel project.
  */
-export async function setVercelEnvVars(projectId, vars) {
+export async function setVercelEnvVars(projectId, vars, { upsert = false } = {}) {
   const envVars = Object.entries(vars).map(([key, value]) => ({
     key,
     value: String(value),
@@ -364,7 +364,12 @@ export async function setVercelEnvVars(projectId, vars) {
     type: 'encrypted',
   }));
 
-  const res = await fetch(`https://api.vercel.com/v10/projects/${projectId}/env${vercelTeamParam()}`, {
+  // Without upsert Vercel rejects a key that already exists, which is what a
+  // brand-new project wants; changing a value on an existing site needs it.
+  const team = vercelTeamParam();
+  const query = upsert ? `${team}${team ? '&' : '?'}upsert=true` : team;
+
+  const res = await fetch(`https://api.vercel.com/v10/projects/${projectId}/env${query}`, {
     method: 'POST',
     headers: vercelHeaders(),
     body: JSON.stringify(envVars),
@@ -388,7 +393,48 @@ export async function addVercelDomain(projectId, domain) {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(`Vercel domain failed: ${err.error?.message || res.statusText}`);
+    const error = new Error(`Vercel domain failed: ${err.error?.message || res.statusText}`);
+    // 409 = the name is already on this or another Vercel project.
+    error.status = res.status;
+    throw error;
+  }
+}
+
+/**
+ * Make one of the project's domains redirect (permanently) to another, so an
+ * old address keeps working after the site moves to a new one. Pass a null
+ * target to clear a redirect and serve the site from that domain again.
+ */
+export async function redirectVercelDomain(projectId, fromDomain, toDomain) {
+  const res = await fetch(
+    `https://api.vercel.com/v9/projects/${projectId}/domains/${encodeURIComponent(fromDomain)}${vercelTeamParam()}`,
+    {
+      method: 'PATCH',
+      headers: vercelHeaders(),
+      body: JSON.stringify({ redirect: toDomain || null, redirectStatusCode: toDomain ? 308 : null }),
+    }
+  );
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(`Vercel domain redirect failed: ${err.error?.message || res.statusText}`);
+    error.status = res.status;
+    throw error;
+  }
+}
+
+/**
+ * Detach a domain from the Vercel project.
+ */
+export async function removeVercelDomain(projectId, domain) {
+  const res = await fetch(
+    `https://api.vercel.com/v9/projects/${projectId}/domains/${encodeURIComponent(domain)}${vercelTeamParam()}`,
+    { method: 'DELETE', headers: vercelHeaders() }
+  );
+
+  if (!res.ok && res.status !== 404) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`Vercel domain removal failed: ${err.error?.message || res.statusText}`);
   }
 }
 

@@ -2,6 +2,16 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.08] - 2026-12-05
+
+Web build and lint pass and the server module loads. **Not exercised against Vercel** — there are no Vercel credentials on the dev machine, so the three Vercel calls were written against Vercel's REST reference and have not been run.
+
+### Added
+
+- **Band website: admins can change the site's address.** A site's `<name>.bandchat.app` address was fixed when it was first published, from the workspace's name at the time, so a band that later renamed itself kept the old one (Pearl Garden's site was still at `stonegarden-8ba8.bandchat.app`), and deleting and re-creating the site produced the same address again. Website settings now have **Change address** under the site link (web and mobile): pick a new name, and the site moves to it and rebuilds. The old address is kept and permanently redirects to the new one, so links already shared keep working; moving back to a previous address works too. Names are 3–40 lowercase letters, numbers or hyphens, a short list is reserved, and an address in use by another site is refused. Sites on their own custom domain aren't offered the option.
+  - `PUT /api/website/:workspaceId/address` (admin, shares the deploy rate limit of 5/hour). Adds the new domain to the Vercel project, upserts `SITE_DOMAIN` (the site's contact/song-request forms only accept their own origin), sets the old domain to 308-redirect, triggers a rebuild. If the env update fails the new domain is detached again so the site is never left half-moved.
+  - `server/src/routes/website.js`, `server/src/services/websiteDeployment.js` (`redirectVercelDomain`, `removeVercelDomain`, `setVercelEnvVars` upsert), `client/src/components/channels/WebsiteTab.jsx`, `mobile/src/screens/settings/WebsiteSettingsScreen.js`, both `api.js`.
+
 ## [1.08.07] - 2026-12-05
 
 Web build and lint pass and the server modules load; not tested in a browser or on a device. Adds one nullable column (`Workspace.contactEmail`), applied by `prisma db push` on deploy.

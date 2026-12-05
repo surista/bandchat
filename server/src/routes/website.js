@@ -4,6 +4,7 @@ import { authenticate, isWorkspaceMember, isWorkspaceAdmin } from '../middleware
 import { deployLimiter, publicFormLimiter } from '../middleware/rateLimit.js';
 import prisma from '../lib/prisma.js';
 import { gigIdsOfSetlist } from '../lib/gigSetlistSync.js';
+import { ApiError, asyncHandler } from '../lib/apiError.js';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
@@ -26,6 +27,8 @@ import {
   createVercelProject,
   setVercelEnvVars,
   addVercelDomain,
+  redirectVercelDomain,
+  removeVercelDomain,
   createDeployHook,
   triggerDeploy,
   createDeployment,
@@ -439,6 +442,142 @@ router.post('/:workspaceId/sync', authenticate, isWorkspaceAdmin, async (req, re
     res.status(500).json({ error: 'Sync failed' });
   }
 });
+
+// Band sites live at <name>.bandchat.app.
+const SITE_BASE_DOMAIN = 'bandchat.app';
+// Names that are, or could plausibly become, part of BandChat itself.
+const RESERVED_SITE_NAMES = new Set([
+  'www', 'app', 'api', 'admin', 'mail', 'email', 'smtp', 'imap', 'pop', 'mx', 'send', 'ftp',
+  'cdn', 'static', 'assets', 'files', 'media', 'status', 'support', 'help', 'docs', 'blog',
+  'dev', 'staging', 'test', 'beta', 'demo', 'preview', 'bandchat', 'login', 'auth', 'account',
+  'billing', 'pay', 'shop', 'store', 'book', 'show', 'sites', 'site', 'web', 'ns1', 'ns2',
+]);
+
+// PUT /:workspaceId/address — move the band's website to a new
+// <name>.bandchat.app address (admin). The address is otherwise fixed when the
+// site is first published, from the workspace's name at that time, so a band
+// that later renames itself is stuck with the old one. The old address is
+// kept and redirects to the new one, so links already shared keep working.
+router.put('/:workspaceId/address', authenticate, isWorkspaceAdmin, deployLimiter, asyncHandler(async (req, res) => {
+  const { workspaceId } = req.params;
+
+  const raw = typeof req.body?.subdomain === 'string' ? req.body.subdomain.trim().toLowerCase() : '';
+  // Accept a pasted full address as well as the bare name.
+  const name = raw.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(new RegExp(`\\.${SITE_BASE_DOMAIN.replace('.', '\\.')}$`), '');
+  if (!/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(name) || name.includes('--')) {
+    throw new ApiError(400, 'Use 3–40 lowercase letters, numbers or hyphens, starting and ending with a letter or number.', { code: 'INVALID_ADDRESS' });
+  }
+  if (RESERVED_SITE_NAMES.has(name)) {
+    throw new ApiError(400, 'That address is reserved. Please choose another.', { code: 'ADDRESS_RESERVED' });
+  }
+
+  const workspace = await prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    select: {
+      websiteEnabled: true,
+      websiteUrl: true,
+      websiteVercelId: true,
+      websiteRepoName: true,
+      websiteDeployHook: true,
+    },
+  });
+  if (!workspace?.websiteEnabled || !workspace.websiteVercelId || !workspace.websiteUrl) {
+    throw new ApiError(400, 'Publish the website before changing its address.', { code: 'WEBSITE_NOT_DEPLOYED' });
+  }
+
+  const oldDomain = workspace.websiteUrl.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (!oldDomain.endsWith(`.${SITE_BASE_DOMAIN}`)) {
+    throw new ApiError(400, 'This website uses its own domain, which can\'t be changed here.', { code: 'CUSTOM_DOMAIN' });
+  }
+  const newDomain = `${name}.${SITE_BASE_DOMAIN}`;
+  if (newDomain === oldDomain) {
+    return res.json({ websiteUrl: workspace.websiteUrl, websiteStatus: 'active', unchanged: true });
+  }
+
+  const takenBy = await prisma.workspace.findFirst({
+    where: { websiteUrl: `https://${newDomain}`, id: { not: workspaceId } },
+    select: { id: true },
+  });
+  if (takenBy) {
+    throw new ApiError(409, 'That address is already taken. Please choose another.', { code: 'ADDRESS_TAKEN' });
+  }
+
+  const projectId = workspace.websiteVercelId;
+
+  // 1. Attach the new address to the site.
+  let addedNow = true;
+  try {
+    await addVercelDomain(projectId, newDomain);
+  } catch (err) {
+    if (err.status !== 409) {
+      console.error('[website-address] add domain failed:', err.message);
+      throw new ApiError(502, 'Could not set up the new address. Please try again.', { code: 'ADDRESS_SETUP_FAILED' });
+    }
+    // 409 is either "another site has it" or "this site already has it" —
+    // the latter when moving back to an address the site used before, which
+    // is still attached as a redirect. Clearing the redirect only succeeds if
+    // the domain is on this project, which tells the two apart.
+    try {
+      await redirectVercelDomain(projectId, newDomain, null);
+      addedNow = false;
+    } catch {
+      throw new ApiError(409, 'That address is already taken. Please choose another.', { code: 'ADDRESS_TAKEN' });
+    }
+  }
+
+  // 2. Tell the site its new address — its contact and song-request forms
+  //    only accept submissions from the address in SITE_DOMAIN.
+  try {
+    await setVercelEnvVars(projectId, { SITE_DOMAIN: newDomain }, { upsert: true });
+  } catch (err) {
+    console.error('[website-address] env update failed:', err.message);
+    // Leave the site exactly as it was rather than half-moved.
+    if (addedNow) {
+      await removeVercelDomain(projectId, newDomain).catch((e) =>
+        console.error('[website-address] rollback failed:', e.message));
+    } else {
+      await redirectVercelDomain(projectId, newDomain, oldDomain).catch((e) =>
+        console.error('[website-address] rollback failed:', e.message));
+    }
+    throw new ApiError(502, 'Could not set up the new address. Please try again.', { code: 'ADDRESS_SETUP_FAILED' });
+  }
+
+  // 3. Keep the old address alive as a redirect. Not fatal: without it both
+  //    addresses simply serve the site.
+  let oldAddressRedirects = true;
+  try {
+    await redirectVercelDomain(projectId, oldDomain, newDomain);
+  } catch (err) {
+    oldAddressRedirects = false;
+    console.warn('[website-address] redirect of old address failed:', err.message);
+  }
+
+  // 4. Rebuild so the new SITE_DOMAIN takes effect.
+  const triggeredAt = new Date();
+  let rebuilding = false;
+  try {
+    if (workspace.websiteDeployHook) {
+      await triggerDeploy(workspace.websiteDeployHook);
+      rebuilding = true;
+    } else if (workspace.websiteRepoName) {
+      await createDeployment(projectId, workspace.websiteRepoName);
+      rebuilding = true;
+    }
+  } catch (err) {
+    console.warn('[website-address] rebuild trigger failed:', err.message);
+  }
+
+  const updated = await prisma.workspace.update({
+    where: { id: workspaceId },
+    data: {
+      websiteUrl: `https://${newDomain}`,
+      ...(rebuilding && { websiteStatus: 'deploying', websiteDeployedAt: triggeredAt }),
+    },
+    select: { websiteUrl: true, websiteStatus: true, websiteDeployedAt: true },
+  });
+
+  res.json({ ...updated, previousUrl: `https://${oldDomain}`, oldAddressRedirects });
+}));
 
 // DELETE /:workspaceId — tear down website (admin)
 router.delete('/:workspaceId', authenticate, isWorkspaceAdmin, async (req, res) => {
