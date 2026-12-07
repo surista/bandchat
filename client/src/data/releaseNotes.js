@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.09',
+    date: '2026-12-07',
+    items: [
+      { kind: 'changed', text: 'Scheduler (mobile): the proposer and admins now have a "Pick this date" button under each date, so you no longer have to scroll back up to the ⋯ menu to choose one.' },
+    ],
+  },
+  {
     version: '1.08.08',
     date: '2026-12-05',
     items: [

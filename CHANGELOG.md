@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.09] - 2026-12-07
+
+Lint passes. Not run on a device.
+
+### Changed
+
+- **Scheduler (mobile): "Pick this date" under each date.** Picking a date on the phone was only reachable through the ⋯ menu at the top of the card, which scrolls out of view once an item has more than a few dates, so a proposer looking at the winning date saw no way to choose it. The proposer and workspace admins now get a **Pick this date** button under every date of an open item, matching the web. It asks for confirmation first (picking closes the item). The ⋯ menu is unchanged. `mobile/src/screens/band/SchedulerScreen.js`.
+
 ## [1.08.08] - 2026-12-05
 
 Web build and lint pass and the server module loads. **Not exercised against Vercel** — there are no Vercel credentials on the dev machine, so the three Vercel calls were written against Vercel's REST reference and have not been run.

@@ -282,6 +282,19 @@ export default function SchedulerScreen({ navigation, route }) {
     }
   }, [replacePoll]);
 
+  // Picking closes the item, so confirm first — the button sits right under
+  // the answer buttons and is easy to hit by accident.
+  const confirmPick = useCallback((poll, option) => {
+    Alert.alert(
+      'Pick this date?',
+      `${formatPollDate(option.date)}${option.note ? ` · ${option.note}` : ''}\n\nThis closes "${poll.title}" and marks the date as picked. You can reopen it later.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Pick Date', onPress: () => closePoll(poll, option.id) },
+      ],
+    );
+  }, [closePoll]);
+
   const reopenPoll = useCallback(async (poll) => {
     try {
       replacePoll(await api.reopenDatePoll(poll.id));
@@ -439,12 +452,27 @@ export default function SchedulerScreen({ navigation, route }) {
                   </Text>
                 </View>
               ))}
+
+              {canManage && !poll.isClosed && (
+                <Pressable
+                  onPress={() => confirmPick(poll, option)}
+                  style={({ pressed }) => [styles.pickButton, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Pick ${dateLabel}`}
+                  accessibilityHint="Closes this item and marks the date as picked"
+                >
+                  <Ionicons name="checkmark-circle-outline" size={16} color={colors.primary} />
+                  <Text style={[styles.pickButtonText, { color: colors.primary }]} maxFontSizeMultiplier={FONT_SCALE}>
+                    Pick this date
+                  </Text>
+                </Pressable>
+              )}
             </View>
           );
         })}
       </View>
     );
-  }, [colors, user?.id, isAdmin, handleAnswer]);
+  }, [colors, user?.id, isAdmin, handleAnswer, confirmPick]);
 
   const containerStyle = [styles.container, { backgroundColor: colors.bgPrimary }, isTablet && styles.tabletContainer];
 
@@ -656,6 +684,8 @@ const styles = StyleSheet.create({
   tag: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   tagText: { fontSize: 12, fontWeight: '600' },
   answerRow: { flexDirection: 'row', gap: 8 },
+  pickButton: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, minHeight: MIN_TOUCH_TARGET, marginTop: 2, marginBottom: -8 },
+  pickButtonText: { fontSize: 14, fontWeight: '600' },
   answerButton: {
     flex: 1,
     minHeight: MIN_TOUCH_TARGET,
