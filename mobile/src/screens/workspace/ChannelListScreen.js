@@ -1361,7 +1361,9 @@ export default function ChannelListScreen({ navigation, route }) {
         }}
         onManageAll={() => {
           setShowWorkspaceSwitcher(false);
-          navigation.navigate('WorkspaceList', { showList: true });
+          // popTo, not navigate: navigate pushed a second workspace list on
+          // top of the stack, so Back from it returned to this workspace.
+          navigation.popTo('WorkspaceList', { showList: true });
         }}
         onClose={() => setShowWorkspaceSwitcher(false)}
       />

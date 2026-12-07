@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.12] - 2026-12-07
+
+Lint passes. Not run on a device.
+
+### Fixed
+
+- **Mobile: Back from a workspace always returns to the workspace list.** Tapping a notification, a link or a home-screen quick action while already inside the app pushed a second copy of the workspace on top of whatever was open (React Navigation 7 only reuses a route when it is the focused one). Back from that workspace then returned to the earlier channel or screen instead of the list of workspaces. Those entry points now go through `openWorkspace()` (`mobile/src/utils/openWorkspace.js`), which leaves the stack as workspace list → workspace. If a form with unsaved edits is open, its "Discard changes?" prompt is shown first. "All workspaces" in the workspace menu also returned to a second copy of the list; it now goes back to the original (`ChannelListScreen.js`).
+
 ## [1.08.11] - 2026-12-07
 
 Six fixes from the 7 December code review. Web build, lint and server module loads pass; the upload limiter was exercised with real multipart uploads (declared-size and chunked) against a local Express + multer instance. **Not run against the production database, R2, Resend or a device.** Server tests could not be run locally (no test database).

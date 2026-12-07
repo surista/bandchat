@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.12',
+    date: '2026-12-07',
+    items: [
+      { kind: 'fixed', text: 'Mobile: Back from a workspace now always returns to the list of workspaces, including after opening the app from a notification.' },
+    ],
+  },
+  {
     version: '1.08.11',
     date: '2026-12-07',
     items: [

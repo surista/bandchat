@@ -58,6 +58,7 @@ import { useAuth } from './src/context/AuthContext';
 import { useSocket } from './src/context/SocketContext';
 import notificationService from './src/services/notifications';
 import api from './src/services/api';
+import { openWorkspace } from './src/utils/openWorkspace';
 import { updateWidgetGigData } from './src/services/widgetService';
 
 // Routes rendered with headerShown: false (AuthStack + AppStack). Live Mode and
@@ -127,7 +128,7 @@ function handleDeepLink(url, navigationRef, canNavigate = () => true) {
           return;
         }
         // workspace/:wid/channel/:cid
-        navigationRef.current.navigate('Workspace', { id: parts[1] });
+        if (!openWorkspace(navigationRef.current, parts[1])) return;
         api.getChannel(parts[3]).then(async (channel) => {
           const channelData = await prepareChannelForNav(channel);
           setTimeout(() => {
@@ -137,14 +138,14 @@ function handleDeepLink(url, navigationRef, canNavigate = () => true) {
         }).catch(() => {});
       } else {
         // workspace/:id
-        navigationRef.current.navigate('Workspace', { id: parts[1] });
+        openWorkspace(navigationRef.current, parts[1]);
       }
     } else if (parts[0] === 'gig' && parts[1]) {
       // gig/:gigId?ws=:workspaceId (from widget deep links)
       if (!isValidUUID(parts[1])) return;
       const workspaceId = parsed.searchParams?.get('ws');
       if (workspaceId && isValidUUID(workspaceId)) {
-        navigationRef.current.navigate('Workspace', { id: workspaceId });
+        if (!openWorkspace(navigationRef.current, workspaceId)) return;
         setTimeout(() => {
           if (!canNavigate()) return;
           navigationRef.current.navigate('GigDetail', { gigId: parts[1], workspaceId });
@@ -410,7 +411,7 @@ function AppContent() {
           } catch { /* malformed url, no-op */ }
         }
 
-        navigationRef.current.navigate('Workspace', { id: data.workspaceId, name: data.workspaceName || 'Workspace' });
+        if (!openWorkspace(navigationRef.current, data.workspaceId, data.workspaceName)) return;
         try {
           const channel = await api.getChannel(data.channelId);
           const channelData = await prepareChannelForNav(channel);
@@ -432,8 +433,8 @@ function AppContent() {
           } catch { /* malformed url, no-op */ }
         }
         const target = { calendar: 'GigList', announcements: 'Announcements', polls: 'Polls', scheduler: 'Scheduler' }[view];
-        navigationRef.current.navigate('Workspace', { id: data.workspaceId, name: data.workspaceName || 'Workspace' });
-        if (target) {
+        const opened = openWorkspace(navigationRef.current, data.workspaceId, data.workspaceName);
+        if (target && opened) {
           setTimeout(() => {
             if (!canNavigate()) return;
             navigationRef.current.navigate(target, { workspaceId: data.workspaceId });
@@ -495,7 +496,7 @@ function AppContent() {
         return;
       }
 
-      navigationRef.current.navigate('Workspace', { id: wsId, name: wsName || 'Workspace' });
+      if (!openWorkspace(navigationRef.current, wsId, wsName)) return;
 
       if (action.id === 'next_gig' || action.id === 'calendar') {
         setTimeout(() => {
