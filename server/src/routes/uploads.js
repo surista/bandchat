@@ -1,5 +1,6 @@
 import express from 'express';
 import multer from 'multer';
+import { createUploadBudget } from '../lib/uploadBudget.js';
 import { fileTypeFromBuffer } from 'file-type';
 import sharp from 'sharp';
 import { rateLimit } from 'express-rate-limit';
@@ -190,6 +191,10 @@ const upload = multer({
   }
 });
 
+// Caps the upload bytes held in memory at once (per request, per user and in
+// total). Every route wraps its multer middleware in `uploadBudget.guard(...)`.
+const uploadBudget = createUploadBudget();
+
 /**
  * Resolve which workspace an upload should be billed to, enforcing that the
  * caller is actually a member of it.
@@ -295,7 +300,7 @@ export const safeDecrementStorage = async (workspaceId, bytes) => {
 };
 
 // Upload single file (image, audio, or video)
-router.post('/', authenticate, uploadLimiter, upload.single('file'), async (req, res) => {
+router.post('/', authenticate, uploadLimiter, uploadBudget.guard(upload.single('file')), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });
@@ -380,7 +385,7 @@ router.post('/', authenticate, uploadLimiter, upload.single('file'), async (req,
 });
 
 // Upload multiple files (up to 5)
-router.post('/multiple', authenticate, uploadLimiter, upload.array('files', 5), async (req, res) => {
+router.post('/multiple', authenticate, uploadLimiter, uploadBudget.guard(upload.array('files', 5)), async (req, res) => {
   try {
     if (!req.files || req.files.length === 0) {
       return res.status(400).json({ error: 'No files uploaded' });

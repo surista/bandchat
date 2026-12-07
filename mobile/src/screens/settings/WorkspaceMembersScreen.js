@@ -3,7 +3,6 @@ import {
   View,
   Text,
   FlatList,
-  TextInput,
   TouchableOpacity,
   Modal,
   Alert,
@@ -12,7 +11,6 @@ import {
   Platform,
   StyleSheet,
 } from 'react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -47,12 +45,6 @@ export default function WorkspaceMembersScreen({ route, navigation }) {
   const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
   const [postAction, setPostAction] = useState('keep');
 
-  // Password reset
-  const [showPasswordReset, setShowPasswordReset] = useState(false);
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
-  const [resettingPassword, setResettingPassword] = useState(false);
 
   useEffect(() => {
     api.getBlockedUsers().then(blocks => {
@@ -122,45 +114,39 @@ export default function WorkspaceMembersScreen({ route, navigation }) {
     setShowRemoveConfirm(true);
   }, []);
 
-  const clearPasswordFields = useCallback(() => {
-    setNewPassword('');
-    setConfirmPassword('');
-    setAdminPassword('');
-  }, []);
-
+  // Emails the member a reset link. Admins can't set a member's password:
+  // it belongs to the member's whole account, not to this workspace.
   const openPasswordReset = useCallback(() => {
-    clearPasswordFields();
+    // <ActionSheet> runs onClose before this, so work from the member captured
+    // here rather than from state the close may clear.
+    const member = selectedMember;
     setShowActions(false);
-    setShowPasswordReset(true);
-  }, [clearPasswordFields]);
-
-  const handleResetPassword = useCallback(async () => {
-    if (newPassword.length < 8 || !/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
-      Alert.alert('Error', 'Password must be at least 8 characters with uppercase, lowercase, and a number');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      Alert.alert('Error', 'Passwords do not match');
-      return;
-    }
-    if (!adminPassword) {
-      Alert.alert('Error', 'Enter your admin password to confirm');
-      return;
-    }
-    setResettingPassword(true);
-    try {
-      await api.adminResetPassword(workspaceId, selectedMember.userId, newPassword, adminPassword);
-      successNotification();
-      toast.success('Password reset. User has been logged out of all devices.');
-      setShowPasswordReset(false);
-      clearPasswordFields();
-      setSelectedMember(null);
-    } catch (err) {
-      Alert.alert('Error', err.message || 'Failed to reset password');
-    } finally {
-      setResettingPassword(false);
-    }
-  }, [newPassword, confirmPassword, adminPassword, workspaceId, selectedMember, clearPasswordFields]);
+    if (!member) return;
+    const name = member.user?.displayName || 'this member';
+    // Let the sheet finish dismissing before the alert appears.
+    setTimeout(() => {
+      Alert.alert(
+        'Send password reset email?',
+        `We'll email ${name} a link to choose a new password. The link expires in 1 hour.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Send Email',
+            onPress: async () => {
+              try {
+                const result = await api.adminResetPassword(workspaceId, member.userId);
+                successNotification();
+                toast.success(result?.message || `Reset link emailed to ${name}`);
+                setSelectedMember(null);
+              } catch (err) {
+                Alert.alert('Error', err.message || 'Could not send the reset email');
+              }
+            },
+          },
+        ],
+      );
+    }, 350);
+  }, [selectedMember, workspaceId, toast]);
 
   const visibleMembers = useMemo(
     () => members.filter(m => !blockedIds.has(m.userId)),
@@ -335,80 +321,6 @@ export default function WorkspaceMembersScreen({ route, navigation }) {
         </View>
       </Modal>
 
-      {/* Password Reset Modal */}
-      <Modal visible={showPasswordReset} transparent animationType="fade" statusBarTranslucent onRequestClose={() => { setShowPasswordReset(false); clearPasswordFields(); }}>
-        <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]} accessibilityViewIsModal>
-            <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>Reset Password</Text>
-            <Text style={[styles.modalDesc, { color: colors.textSecondary }]}>
-              Set a new password for {selectedMember?.user?.displayName || 'this member'}
-            </Text>
-
-            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>New Password</Text>
-            <TextInput
-              style={[styles.modalInput, { backgroundColor: colors.bgTertiary, color: colors.textPrimary, borderColor: colors.border }]}
-              value={newPassword}
-              onChangeText={setNewPassword}
-              placeholder="Min 8, upper + lower + number"
-              placeholderTextColor={colors.textSecondary}
-              secureTextEntry
-              textContentType="newPassword"
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!resettingPassword}
-            />
-
-            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Confirm Password</Text>
-            <TextInput
-              style={[styles.modalInput, { backgroundColor: colors.bgTertiary, color: colors.textPrimary, borderColor: colors.border }]}
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              placeholder="Re-enter password"
-              placeholderTextColor={colors.textSecondary}
-              secureTextEntry
-              textContentType="newPassword"
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!resettingPassword}
-            />
-
-            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Your Admin Password</Text>
-            <TextInput
-              style={[styles.modalInput, { backgroundColor: colors.bgTertiary, color: colors.textPrimary, borderColor: colors.border }]}
-              value={adminPassword}
-              onChangeText={setAdminPassword}
-              placeholder="Verify your identity"
-              placeholderTextColor={colors.textSecondary}
-              secureTextEntry
-              textContentType="password"
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!resettingPassword}
-            />
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={[styles.modalButton, { backgroundColor: colors.bgTertiary }]}
-                onPress={() => { setShowPasswordReset(false); clearPasswordFields(); }}
-                disabled={resettingPassword}
-              >
-                <Text style={[styles.modalButtonText, { color: colors.textPrimary }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalButton, { backgroundColor: colors.primary }]}
-                onPress={handleResetPassword}
-                disabled={resettingPassword || !newPassword || !confirmPassword || !adminPassword}
-              >
-                {resettingPassword ? (
-                  <ActivityIndicator color={colors.primaryText} size="small" />
-                ) : (
-                  <Text style={[styles.modalButtonTextWhite, { color: colors.primaryText }]}>Reset</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
     </SafeAreaView>
   );
 }

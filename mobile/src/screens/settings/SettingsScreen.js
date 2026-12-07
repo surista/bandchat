@@ -833,7 +833,7 @@ export default function SettingsScreen({ navigation, route }) {
               accessibilityLabel="Workspace contact email"
             />
             <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 4 }} maxFontSizeMultiplier={1.5}>
-              Where members can send questions about this workspace. Leave blank and they can message an admin instead.
+              Where members can send questions about this workspace. Leave blank and they can message an admin instead. A new address gets a confirmation email before website messages are delivered to it.
             </Text>
 
             {/* Transition padding between songs */}

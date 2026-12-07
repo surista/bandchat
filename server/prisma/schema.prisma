@@ -114,6 +114,10 @@ model Workspace {
   // Where members (and website visitors, when the website has no contact
   // email of its own) can reach the people who run this workspace.
   contactEmail     String?
+  // Lower-cased addresses whose owner has confirmed (by emailed link) that
+  // website form mail may be delivered there. See lib/contactEmailVerification.js.
+  verifiedContactEmails   String[] @default([])
+  contactEmailsBackfilled Boolean  @default(false)
 
   // Seconds of padding added after each song in setlist totals (0–300). Used
   // by setlist duration helpers on both web + mobile. 15s default matches

@@ -41,6 +41,7 @@ import { createBackupWithVerification, cleanupOldBackups, sendBackupAlert } from
 import { isConfigured as isR2Configured } from './lib/storage.js';
 import { deleteUploadedFiles } from './lib/uploadRefs.js';
 import { deleteVercelProject, deleteGithubRepo } from './services/websiteDeployment.js';
+import { backfillVerifiedContactEmails } from './lib/contactEmailVerification.js';
 
 const app = createApp();
 const httpServer = createServer(app);
@@ -93,6 +94,12 @@ httpServer.listen(PORT, async () => {
 
   // Run database setup
   await setupDatabase();
+
+  // One-time: keep website form mail flowing to contact addresses that were
+  // saved before addresses had to be confirmed.
+  backfillVerifiedContactEmails()
+    .then((count) => { if (count) console.log(`Contact emails: marked existing addresses confirmed for ${count} workspace(s)`); })
+    .catch((err) => console.error('Contact email backfill failed:', err.message));
 
   // Track interval handles for graceful shutdown
   const intervalHandles = [socketCleanupInterval];

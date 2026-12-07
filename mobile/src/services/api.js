@@ -702,10 +702,11 @@ class ApiService {
     });
   }
 
-  async adminResetPassword(workspaceId, userId, newPassword, adminPassword) {
+  // Emails the member a reset link. Admins can't set a member's password.
+  async adminResetPassword(workspaceId, userId) {
     return this.request(`/workspaces/${workspaceId}/members/${userId}/reset-password`, {
       method: 'POST',
-      body: JSON.stringify({ newPassword, adminPassword }),
+      body: JSON.stringify({}),
     });
   }
 
@@ -2106,6 +2107,10 @@ class ApiService {
     return this.request(`/website/${workspaceId}/sync`, {
       method: 'POST',
     });
+  }
+
+  async resendContactEmailConfirmation(workspaceId) {
+    return this.request(`/website/${workspaceId}/contact-email/verify`, { method: 'POST' });
   }
 
   async changeWebsiteAddress(workspaceId, subdomain) {

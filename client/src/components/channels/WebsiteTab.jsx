@@ -84,6 +84,7 @@ export default function WebsiteTab({ workspace }) {
   const [genre, setGenre] = useState('');
   const [founded, setFounded] = useState('');
   const [contactEmail, setContactEmail] = useState('');
+  const [resendingConfirm, setResendingConfirm] = useState(false);
   // Template/genre
   const [template, setTemplate] = useState('covers');
   // Font pair — optional override. Empty string = "use the template's default
@@ -346,8 +347,10 @@ export default function WebsiteTab({ workspace }) {
     }
     setSavingConfig(true);
     try {
-      await api.updateWebsiteConfig(workspace.id, getConfig());
-      toast.success('Website config saved');
+      const saved = await api.updateWebsiteConfig(workspace.id, getConfig());
+      toast.success(saved?.contactEmailStatus === 'sent'
+        ? `Website config saved. We emailed a confirmation link to ${contactEmail.trim()}.`
+        : 'Website config saved');
       setConfigDirty(false);
       await loadWebsite();
     } catch (err) {
@@ -1122,6 +1125,29 @@ export default function WebsiteTab({ workspace }) {
             <div>
               <label className="text-sm text-[var(--color-text-muted)] mb-1 block">Contact Email</label>
               <input type="email" value={contactEmail} onChange={dirty(setContactEmail)} className="modal-input w-full" placeholder="bookings@yourband.com" maxLength={500} />
+              {websiteData?.contactEmailVerified === false && contactEmail.trim() === (websiteData.websiteConfig?.contactEmail || '').trim() && (
+                <div className="text-xs text-amber-600 dark:text-amber-400 mt-1" role="status">
+                  Not confirmed yet. We emailed a confirmation link to this address; until someone opens it and confirms, messages from your website go to the workspace admins.{' '}
+                  <button
+                    type="button"
+                    className="underline disabled:opacity-50"
+                    disabled={resendingConfirm}
+                    onClick={async () => {
+                      setResendingConfirm(true);
+                      try {
+                        await api.resendContactEmailConfirmation(workspace.id);
+                        toast.success('Confirmation link sent');
+                      } catch (err) {
+                        toast.error(err.message || 'Could not send the confirmation link');
+                      } finally {
+                        setResendingConfirm(false);
+                      }
+                    }}
+                  >
+                    Send again
+                  </button>
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input type="url" value={instagram} onChange={dirty(setInstagram)} className="modal-input w-full" placeholder="Instagram URL" />

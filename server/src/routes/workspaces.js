@@ -1,6 +1,5 @@
 import express from 'express';
 import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { Resend } from 'resend';
 import { authenticate, isWorkspaceMember, isWorkspaceAdmin } from '../middleware/auth.js';
@@ -12,6 +11,8 @@ import { getEffectivePlan, getPlanLimits, serializePlanLimits } from '../lib/pla
 import { logAudit } from '../lib/audit.js';
 import { isAllowedUploadUrl } from '../lib/validateUrl.js';
 import { emitBadgeUpdate } from '../lib/unreadCount.js';
+import { issuePasswordReset } from './auth.js';
+import { requestContactVerification } from '../lib/contactEmailVerification.js';
 
 const router = express.Router();
 
@@ -38,6 +39,18 @@ const inviteJoinLimiter = rateLimit({
   max: 5,
   skip: process.env.NODE_ENV === 'test' ? () => true : undefined,
   message: { error: 'Too many join attempts, please try again later' },
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
+// Reset emails an admin can trigger for members: enough for a real band,
+// too few to use as a way of mailing people repeatedly.
+const memberResetLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  keyGenerator: (req) => `member-reset:${req.user?.id || req.ip}`,
+  skip: process.env.NODE_ENV === 'test' ? () => true : undefined,
+  message: { error: 'Too many reset emails sent. Please try again later.' },
   standardHeaders: true,
   legacyHeaders: false
 });
@@ -424,7 +437,14 @@ router.put('/:workspaceId', authenticate, isWorkspaceAdmin, async (req, res) => 
 
     logAudit('workspace.settings_updated', { actorId: req.user.id, targetId: req.params.workspaceId });
 
-    res.json(workspace);
+    // A new contact address has to be confirmed by its owner before website
+    // form mail is delivered to it; send the link now.
+    let contactEmailStatus = null;
+    if (contactEmail) {
+      contactEmailStatus = await requestContactVerification(workspace, contactEmail).catch(() => 'failed');
+    }
+
+    res.json({ ...workspace, contactEmailStatus });
   } catch (error) {
     res.status(500).json({ error: 'Failed to update workspace' });
   }
@@ -872,80 +892,49 @@ router.put('/:workspaceId/members/:userId', authenticate, isWorkspaceAdmin, asyn
   }
 });
 
-// Admin reset password for member
-router.post('/:workspaceId/members/:userId/reset-password', authenticate, isWorkspaceAdmin, async (req, res) => {
+// Email a member a password-reset link (admin only).
+//
+// This used to let the admin type a new password for the member. A password
+// belongs to the whole account, not to one workspace, so that handed any
+// admin the member's other workspaces as well — with no notice to the member.
+// Now the admin can only trigger the ordinary reset email; the new password is
+// chosen by whoever can read the member's mailbox.
+router.post('/:workspaceId/members/:userId/reset-password', authenticate, isWorkspaceAdmin, memberResetLimiter, async (req, res) => {
   try {
     const { workspaceId, userId } = req.params;
-    const { newPassword, adminPassword } = req.body;
 
-    if (!adminPassword) {
-      return res.status(400).json({ error: 'Admin password is required for verification' });
-    }
-
-    if (!newPassword || newPassword.length < 8) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters' });
-    }
-
-    if (newPassword.length > 128) {
-      return res.status(400).json({ error: 'Password must be 128 characters or less' });
-    }
-
-    // Validate password complexity (same rules as registration)
-    if (!/[a-z]/.test(newPassword) || !/[A-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
-      return res.status(400).json({ error: 'Password must include uppercase, lowercase, and a number' });
-    }
-
-    // Verify admin's password before allowing reset
-    const admin = await prisma.user.findUnique({
-      where: { id: req.user.id },
-      select: { id: true, password: true }
-    });
-
-    if (!admin.password) {
-      return res.status(400).json({ error: 'Admin account uses Google Sign-In only. Please set a password first.' });
-    }
-
-    const isValidPassword = await bcrypt.compare(adminPassword, admin.password);
-    if (!isValidPassword) {
-      return res.status(401).json({ error: 'Invalid admin password' });
-    }
-
-    // Verify user is a member of this workspace
     const membership = await prisma.workspaceMember.findUnique({
-      where: {
-        userId_workspaceId: { userId, workspaceId }
-      }
+      where: { userId_workspaceId: { userId, workspaceId } },
+      include: { user: { select: { id: true, email: true, displayName: true, isSystemAdmin: true } } }
     });
-
-    if (!membership) {
+    if (!membership?.user) {
       return res.status(404).json({ error: 'User is not a member of this workspace' });
     }
-
-    // Prevent workspace admins from resetting system admin passwords
-    const targetUser = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { isSystemAdmin: true }
-    });
-    if (targetUser?.isSystemAdmin) {
+    if (membership.user.isSystemAdmin) {
       return res.status(403).json({ error: 'Cannot reset password for system admins' });
     }
 
-    // Hash and update password, and revoke all refresh tokens for the user
-    const hashedPassword = await bcrypt.hash(newPassword, 12);
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: userId },
-        data: { password: hashedPassword }
-      }),
-      prisma.refreshToken.deleteMany({
-        where: { userId }
-      })
-    ]);
+    const sent = await issuePasswordReset(membership.user);
+    if (!sent) {
+      return res.status(502).json({ error: 'The reset email could not be sent. Please try again later.' });
+    }
 
-    res.json({ message: 'Password reset successfully. User has been logged out of all sessions.' });
+    logAudit('workspace.member_password_reset_sent', { actorId: req.user.id, targetId: userId, workspaceId });
+
+    const message = `A password reset link has been emailed to ${membership.user.displayName}. It expires in 1 hour.`;
+    // Older apps still send a password to set. Tell them plainly that this is
+    // not what happened, rather than letting them report "password changed".
+    if (req.body?.newPassword !== undefined) {
+      return res.status(409).json({
+        error: `Admins can no longer set a member's password. ${message}`,
+        code: 'RESET_EMAIL_SENT',
+        emailSent: true,
+      });
+    }
+    res.json({ message, emailSent: true });
   } catch (error) {
     console.error('Admin password reset error:', error);
-    res.status(500).json({ error: 'Failed to reset password' });
+    res.status(500).json({ error: 'Failed to send the reset email' });
   }
 });
 
@@ -1617,8 +1606,14 @@ router.get('/:workspaceId/export', authenticate, isWorkspaceAdmin, exportLimiter
         members: {
           include: { user: { select: { id: true, displayName: true, email: true, avatarUrl: true, bio: true, createdAt: true } } }
         },
+        // Only what the person exporting can already read in the app: public
+        // channels, plus private channels they belong to. An admin cannot open
+        // other members' private channels, so the export must not either.
         channels: {
-          where: { isDirect: false },
+          where: {
+            isDirect: false,
+            OR: [{ isPrivate: false }, { members: { some: { userId: req.user.id } } }],
+          },
           include: {
             members: { include: { user: { select: USER_SELECT_BRIEF } } },
             messages: {
@@ -1645,6 +1640,8 @@ router.get('/:workspaceId/export', authenticate, isWorkspaceAdmin, exportLimiter
           }
         },
         gigs: {
+          // Personal entries are visible only to their creator.
+          where: { OR: [{ isPersonal: false }, { createdById: req.user.id }] },
           include: {
             createdBy: { select: { displayName: true } },
             setlists: { include: { setlist: { select: { name: true } } }, orderBy: { setNumber: 'asc' } },
@@ -1711,9 +1708,10 @@ router.get('/:workspaceId/export', authenticate, isWorkspaceAdmin, exportLimiter
 
     if (!workspace) return res.status(404).json({ error: 'Workspace not found' });
 
-    // Also export DM channels with messages
+    // Direct messages: only the exporter's own conversations, never those
+    // between other members.
     const dmChannels = await prisma.channel.findMany({
-      where: { workspaceId, isDirect: true },
+      where: { workspaceId, isDirect: true, members: { some: { userId: req.user.id } } },
       include: {
         members: { include: { user: { select: USER_SELECT_BRIEF } } },
         messages: {

@@ -59,8 +59,7 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
   const [showBandMemberForm, setShowBandMemberForm] = useState(false);
   const [deleteBandMemberId, setDeleteBandMemberId] = useState(null);
   const [passwordResetMember, setPasswordResetMember] = useState(null);
-  const [resetAdminPassword, setResetAdminPassword] = useState('');
-  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [sendingPasswordReset, setSendingPasswordReset] = useState(false);
   const [removingMember, setRemovingMember] = useState(null);
   const [removePostAction, setRemovePostAction] = useState('keep');
   const [removeMergeUserId, setRemoveMergeUserId] = useState('');
@@ -1000,8 +999,6 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
                                 <button
                                   onClick={() => {
                                     setPasswordResetMember(member);
-                                    setResetAdminPassword('');
-                                    setResetNewPassword('');
                                   }}
                                   className="text-xs text-blue-400 hover:text-blue-300 px-2 py-1"
                                 >
@@ -1487,7 +1484,7 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
                             autoComplete="off"
                           />
                           <div className="text-xs text-[var(--color-text-muted)] mt-1">
-                            Where members can send questions about {workspace?.name || 'this workspace'} (shown under Settings → Support). Leave blank and members can message an admin directly instead.
+                            Where members can send questions about {workspace?.name || 'this workspace'} (shown under Settings → Support). Leave blank and members can message an admin directly instead. A new address gets a confirmation email before website messages are delivered to it.
                           </div>
                         </div>
                         <div>
@@ -2243,61 +2240,27 @@ function SettingsModal({ isOpen, onClose, workspace, user, onLogout, onRefreshWo
         onCancel={() => setDeleteBandMemberId(null)}
       />
 
-      {/* Password Reset Modal */}
-      <Modal isOpen={!!passwordResetMember} onClose={() => setPasswordResetMember(null)} title={passwordResetMember ? `Reset Password for ${passwordResetMember.user.displayName}` : ''} maxWidth="max-w-sm">
-            <div className="p-6 pt-0">
-              <div className="space-y-3">
-                <div>
-                  <label className="text-sm text-[var(--color-text-muted)] mb-1 block">Your password (confirm)</label>
-                  <input
-                    type="password"
-                    value={resetAdminPassword}
-                    onChange={(e) => setResetAdminPassword(e.target.value)}
-                    className="modal-input w-full"
-                    placeholder="Your admin password"
-                  />
-                </div>
-                <div>
-                  <label className="text-sm text-[var(--color-text-muted)] mb-1 block">New password (min 8 characters)</label>
-                  <input
-                    type="password"
-                    value={resetNewPassword}
-                    onChange={(e) => setResetNewPassword(e.target.value)}
-                    className="modal-input w-full"
-                    placeholder="New password"
-                  />
-                </div>
-              </div>
-              <div className="flex gap-3 justify-end mt-6">
-                <button
-                  onClick={() => setPasswordResetMember(null)}
-                  className="btn btn-secondary min-h-[44px] px-4"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={async () => {
-                    if (!resetAdminPassword || !resetNewPassword) return;
-                    if (resetNewPassword.length < 8 || !/[A-Z]/.test(resetNewPassword) || !/[a-z]/.test(resetNewPassword) || !/[0-9]/.test(resetNewPassword)) {
-                      toast.warning('Password must be at least 8 characters with uppercase, lowercase, and a number');
-                      return;
-                    }
-                    try {
-                      await api.adminResetPassword(workspace.id, passwordResetMember.user.id, resetNewPassword, resetAdminPassword);
-                      toast.success(`Password reset for ${passwordResetMember.user.displayName}`);
-                      setPasswordResetMember(null);
-                    } catch (err) {
-                      toast.error(err.message);
-                    }
-                  }}
-                  disabled={!resetAdminPassword || !resetNewPassword}
-                  className="btn btn-blue min-h-[44px] px-4"
-                >
-                  Reset Password
-                </button>
-              </div>
-            </div>
-      </Modal>
+      {/* Password reset: emails the member a link. Admins can't set a member's password. */}
+      <ConfirmDialog
+        isOpen={!!passwordResetMember}
+        title="Send password reset email?"
+        message={passwordResetMember ? `We'll email ${passwordResetMember.user.displayName} a link to choose a new password. The link expires in 1 hour.` : ''}
+        confirmText="Send Email"
+        loading={sendingPasswordReset}
+        onConfirm={async () => {
+          setSendingPasswordReset(true);
+          try {
+            const result = await api.adminResetPassword(workspace.id, passwordResetMember.user.id);
+            toast.success(result?.message || `Reset link emailed to ${passwordResetMember.user.displayName}`);
+            setPasswordResetMember(null);
+          } catch (err) {
+            toast.error(err.message || 'Could not send the reset email');
+          } finally {
+            setSendingPasswordReset(false);
+          }
+        }}
+        onCancel={() => setPasswordResetMember(null)}
+      />
 
       {showSlackImport && (
         <SlackImportWizard

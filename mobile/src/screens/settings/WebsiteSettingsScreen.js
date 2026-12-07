@@ -21,6 +21,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
+import { MIN_TOUCH_TARGET } from '../../utils/touchTarget';
 import { useLayout } from '../../hooks/useLayout';
 import { useDiscardChangesGuard } from '../../hooks/useDiscardChangesGuard';
 import { successNotification } from '../../utils/haptics';
@@ -69,6 +70,7 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
   const [genre, setGenre] = useState('');
   const [founded, setFounded] = useState('');
   const [contactEmail, setContactEmail] = useState('');
+  const [resendingConfirm, setResendingConfirm] = useState(false);
   // Template
   const [template, setTemplate] = useState('covers');
   // Branding
@@ -312,14 +314,26 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
     if (!bandName.trim()) { Alert.alert('Error', 'Band name is required'); return; }
     setSavingConfig(true);
     try {
-      await api.updateWebsiteConfig(workspaceId, getConfig());
+      const saved = await api.updateWebsiteConfig(workspaceId, getConfig());
       successNotification();
-      toast.success('Website config saved');
+      toast.success(saved?.contactEmailStatus === 'sent'
+        ? `Saved. We emailed a confirmation link to ${contactEmail.trim()}.`
+        : 'Website config saved');
       await loadWebsite();
     } catch (err) {
       Alert.alert('Error', err.message || 'Failed to save config');
     } finally { setSavingConfig(false); }
   }, [workspaceId, bandName, tagline, description, location, genre, founded, contactEmail, primaryColor, secondaryColor, instagram, facebook, youtube, spotify, showSongs, showArchive, showSetlists, showTimeline, showMedia, showStats, showSongRequests, showTrivia, seoTitle, seoDescription, logoUrl, heroImageUrl, template]);
+
+  const handleResendConfirm = useCallback(async () => {
+    setResendingConfirm(true);
+    try {
+      await api.resendContactEmailConfirmation(workspaceId);
+      toast.success('Confirmation link sent');
+    } catch (err) {
+      Alert.alert('Error', err.message || 'Could not send the confirmation link');
+    } finally { setResendingConfirm(false); }
+  }, [workspaceId, toast]);
 
   const handleDeploy = useCallback(async () => {
     if (!bandName.trim()) { Alert.alert('Error', 'Band name is required'); return; }
@@ -721,7 +735,24 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
           <Text style={[styles.sectionTitle, { color: colors.textSecondary }]} accessibilityRole="header">CONTACT & SOCIAL</Text>
           <View style={[styles.card, { backgroundColor: colors.bgSecondary }]}>
             <Text style={[styles.label, { color: colors.textSecondary }]}>Contact Email</Text>
-            <TextInput style={[styles.input, { backgroundColor: colors.bgTertiary, color: colors.textPrimary, borderColor: colors.border }]} value={contactEmail} onChangeText={setContactEmail} placeholder="bookings@yourband.com" placeholderTextColor={colors.textSecondary} keyboardType="email-address" autoCapitalize="none" maxLength={500} />
+            <TextInput style={[styles.input, { backgroundColor: colors.bgTertiary, color: colors.textPrimary, borderColor: colors.border }]} value={contactEmail} onChangeText={setContactEmail} placeholder="bookings@yourband.com" placeholderTextColor={colors.textSecondary} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} maxLength={500} />
+            {websiteData?.contactEmailVerified === false && contactEmail.trim() === (websiteData.websiteConfig?.contactEmail || '').trim() && (
+              <View style={styles.confirmNotice}>
+                <Text style={[styles.confirmNoticeText, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
+                  Not confirmed yet. We emailed a confirmation link to this address; until someone opens it and confirms, messages from your website go to the workspace admins.
+                </Text>
+                <TouchableOpacity
+                  onPress={handleResendConfirm}
+                  disabled={resendingConfirm}
+                  style={[styles.confirmNoticeButton, resendingConfirm && { opacity: 0.5 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send the confirmation link again"
+                  accessibilityState={{ disabled: resendingConfirm }}
+                >
+                  <Text style={[styles.confirmNoticeButtonText, { color: colors.primary }]} maxFontSizeMultiplier={1.5}>Send again</Text>
+                </TouchableOpacity>
+              </View>
+            )}
             {[
               ['Instagram', instagram, setInstagram],
               ['Facebook', facebook, setFacebook],
@@ -791,6 +822,10 @@ export default function WebsiteSettingsScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
+  confirmNotice: { marginTop: 6 },
+  confirmNoticeText: { fontSize: 12, lineHeight: 17 },
+  confirmNoticeButton: { alignSelf: 'flex-start', minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' },
+  confirmNoticeButtonText: { fontSize: 13, fontWeight: '600' },
   container: { flex: 1 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   content: { padding: 16, paddingBottom: 40 },

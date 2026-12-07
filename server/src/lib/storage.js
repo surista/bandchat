@@ -106,6 +106,11 @@ export async function deleteFile(keyOrUrl) {
 // ('videos/' is legacy: the Slack file importer used that spelling.)
 const UPLOAD_PREFIXES = ['images/', 'audio/', 'video/', 'videos/', 'documents/', 'thumbnails/'];
 
+/** True when an R2 object key is under one of the user-upload prefixes. */
+export function isUploadObjectKey(key) {
+  return typeof key === 'string' && UPLOAD_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
 /**
  * True when the URL points at a user-upload object in our R2 bucket.
  */

@@ -5,6 +5,13 @@ import { deployLimiter, publicFormLimiter } from '../middleware/rateLimit.js';
 import prisma from '../lib/prisma.js';
 import { gigIdsOfSetlist } from '../lib/gigSetlistSync.js';
 import { ApiError, asyncHandler } from '../lib/apiError.js';
+import {
+  isContactEmailVerified,
+  verifiedContactRecipients,
+  requestContactVerification,
+  readContactToken,
+  confirmContactToken,
+} from '../lib/contactEmailVerification.js';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
@@ -83,18 +90,75 @@ async function settleDeployStatus(workspaceId, workspace) {
   }
 }
 
+// --- Contact-email confirmation (public; reached from the emailed link) ---
+//
+// The link opens a page with a Confirm button rather than confirming on GET:
+// mail scanners follow links in incoming mail, and a GET that confirmed would
+// let them "confirm" an address its owner never saw.
+function confirmPage(title, bodyHtml) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)} — BandChat</title></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:32rem;margin:12vh auto;padding:0 1.25rem;line-height:1.5;color:#1d1c1d">
+<h1 style="font-size:1.4rem">${escapeHtml(title)}</h1>${bodyHtml}</body></html>`;
+}
+
+router.get('/contact-email/confirm', publicFormLimiter, asyncHandler(async (req, res) => {
+  const parsed = readContactToken(req.query.token);
+  const workspace = parsed && await prisma.workspace.findUnique({ where: { id: parsed.workspaceId }, select: { name: true } });
+  res.set('Cache-Control', 'no-store');
+  if (!workspace) {
+    return res.status(400).type('html').send(confirmPage('This link has expired', '<p>Ask the band to send a new confirmation link from their BandChat website settings.</p>'));
+  }
+  res.type('html').send(confirmPage('Confirm this email address', `
+<p><strong>${escapeHtml(workspace.name)}</strong> wants messages from its website's contact and song-request forms delivered to <strong>${escapeHtml(parsed.email)}</strong>.</p>
+<form method="POST" action="?token=${encodeURIComponent(String(req.query.token))}">
+<button type="submit" style="background:#4A154B;color:#fff;border:0;border-radius:6px;padding:0.75rem 1.5rem;font-size:1rem;cursor:pointer">Confirm address</button>
+</form>
+<p style="color:#616061">If you weren't expecting this, close this page and nothing will be sent to you.</p>`));
+}));
+
+router.post('/contact-email/confirm', publicFormLimiter, asyncHandler(async (req, res) => {
+  const confirmed = await confirmContactToken(req.query.token);
+  res.set('Cache-Control', 'no-store');
+  if (!confirmed) {
+    return res.status(400).type('html').send(confirmPage('This link has expired', '<p>Ask the band to send a new confirmation link from their BandChat website settings.</p>'));
+  }
+  res.type('html').send(confirmPage('Address confirmed', `<p>Website messages for <strong>${escapeHtml(confirmed.workspaceName)}</strong> will now be delivered to <strong>${escapeHtml(confirmed.email)}</strong>. You can close this page.</p>`));
+}));
+
+// POST /:workspaceId/contact-email/verify — (re)send confirmation links for
+// the saved contact addresses that aren't confirmed yet (admin only)
+router.post('/:workspaceId/contact-email/verify', authenticate, isWorkspaceAdmin, asyncHandler(async (req, res) => {
+  const workspace = await prisma.workspace.findUnique({
+    where: { id: req.params.workspaceId },
+    select: { id: true, name: true, contactEmail: true, websiteConfig: true, verifiedContactEmails: true },
+  });
+  if (!workspace) throw new ApiError(404, 'Workspace not found', { code: 'NOT_FOUND' });
+
+  const websiteStatus = await requestContactVerification(workspace, workspace.websiteConfig?.contactEmail);
+  const workspaceStatus = await requestContactVerification(workspace, workspace.contactEmail);
+  if (websiteStatus === 'throttled' || workspaceStatus === 'throttled') {
+    throw new ApiError(429, 'A confirmation link was sent recently. Check the inbox (and spam), or try again in a few minutes.', { code: 'THROTTLED' });
+  }
+  if (websiteStatus === 'failed' || workspaceStatus === 'failed') {
+    throw new ApiError(502, 'The confirmation email could not be sent. Please try again later.', { code: 'MAIL_FAILED' });
+  }
+  res.json({ contactEmailStatus: websiteStatus, workspaceContactEmailStatus: workspaceStatus });
+}));
+
 // GET /:workspaceId — get website config/status (any member)
 router.get('/:workspaceId', authenticate, isWorkspaceMember, async (req, res) => {
   try {
     const workspace = await prisma.workspace.findUnique({
       where: { id: req.params.workspaceId },
       select: {
+        id: true,
         websiteEnabled: true,
         websiteUrl: true,
         websiteConfig: true,
         websiteDeployedAt: true,
         websiteStatus: true,
         websiteVercelId: true,
+        verifiedContactEmails: true,
       },
     });
 
@@ -102,8 +166,13 @@ router.get('/:workspaceId', authenticate, isWorkspaceMember, async (req, res) =>
       return res.status(404).json({ error: 'Workspace not found' });
     }
 
-    const { websiteVercelId, ...publicFields } = workspace;
-    res.json({ ...publicFields, ...(await settleDeployStatus(req.params.workspaceId, workspace)) });
+    // null = no contact email set; false = saved but its owner hasn't
+    // confirmed it yet, so form mail still goes to the workspace admins.
+    const savedContact = typeof workspace.websiteConfig?.contactEmail === 'string' ? workspace.websiteConfig.contactEmail.trim() : '';
+    const contactEmailVerified = savedContact ? await isContactEmailVerified(workspace, savedContact) : null;
+
+    const { websiteVercelId, verifiedContactEmails, id, ...publicFields } = workspace;
+    res.json({ ...publicFields, contactEmailVerified, ...(await settleDeployStatus(req.params.workspaceId, workspace)) });
   } catch (error) {
     console.error('Get website config error:', error);
     res.status(500).json({ error: 'Failed to get website config' });
@@ -146,10 +215,14 @@ router.put('/:workspaceId/config', authenticate, isWorkspaceAdmin, async (req, r
     const workspace = await prisma.workspace.update({
       where: { id: req.params.workspaceId },
       data: { websiteConfig: body },
-      select: { websiteConfig: true },
+      select: { id: true, name: true, websiteConfig: true, verifiedContactEmails: true },
     });
 
-    res.json({ config: workspace.websiteConfig });
+    // A contact address must be confirmed by its owner before form mail goes
+    // to it. 'verified' | 'sent' | 'throttled' | 'failed' | null (none set).
+    const contactEmailStatus = await requestContactVerification(workspace, body.contactEmail).catch(() => 'failed');
+
+    res.json({ config: workspace.websiteConfig, contactEmailStatus });
   } catch (error) {
     console.error('Update website config error:', error);
     res.status(500).json({ error: 'Failed to update website config' });
@@ -169,6 +242,10 @@ router.post('/:workspaceId/deploy', authenticate, isWorkspaceAdmin, deployLimite
         websiteEnabled: true,
         websiteVercelId: true,
         websiteRepoName: true,
+        // Needed by the redeploy branch below: without it the saved address
+        // read as undefined, so a redeploy fell back to the site's original
+        // name and overwrote an address set with "Change address".
+        websiteUrl: true,
         websiteConfig: true,
       },
     });
@@ -948,24 +1025,19 @@ router.get('/api/:workspaceId/data', async (req, res) => {
  * Email something a visitor submitted on the band's website to the band.
  * Goes to the contact email in the website settings — the address the band
  * chose and the one shown on the site's contact page — then the workspace's
- * own contact email, then the workspace admins. Returns how many recipients
- * it reached.
+ * own contact email, then the workspace admins. A contact address is only
+ * used once its owner has confirmed it (lib/contactEmailVerification.js);
+ * until then the mail goes to the admins. Returns how many recipients it
+ * reached. `workspace` needs id, name, websiteConfig, contactEmail and
+ * verifiedContactEmails.
  */
 async function deliverWebsiteMail(workspace, { subject, html, replyTo }) {
   const config = workspace.websiteConfig;
-  const contactEmail = (typeof config?.contactEmail === 'string' && config.contactEmail.trim())
-    || (typeof workspace.contactEmail === 'string' && workspace.contactEmail.trim())
-    || '';
-  let recipients;
-  if (contactEmail && EMAIL_REGEX.test(contactEmail)) {
-    recipients = [contactEmail];
-  } else {
-    const admins = await prisma.workspaceMember.findMany({
-      where: { workspaceId: workspace.id, role: 'ADMIN' },
-      include: { user: { select: { email: true } } },
-    });
-    recipients = [...new Set(admins.map((a) => a.user?.email).filter(Boolean))];
-  }
+  const { recipients: confirmed, adminEmails } = await verifiedContactRecipients(
+    workspace,
+    [config?.contactEmail, workspace.contactEmail],
+  );
+  const recipients = confirmed.length ? [confirmed[0]] : adminEmails;
 
   const bandName = config?.bandName || workspace.name;
   let delivered = 0;
@@ -1030,10 +1102,11 @@ router.post('/api/:workspaceId/song-request', publicFormLimiter, async (req, res
     // Workspace must exist and not be deleted
     const workspace = await prisma.workspace.findFirst({
       where: { id: workspaceId, deletedAt: null },
-      select: { id: true, name: true, websiteConfig: true, contactEmail: true },
+      select: { id: true, name: true, websiteConfig: true, websiteEnabled: true, contactEmail: true, verifiedContactEmails: true },
     });
 
-    if (!workspace) {
+    // Same rule as the contact form: no published website, no public form.
+    if (!workspace || !workspace.websiteEnabled) {
       return res.status(404).json({ error: 'Band not found' });
     }
 
@@ -1135,7 +1208,7 @@ router.post('/api/:workspaceId/contact', publicFormLimiter, async (req, res) => 
     // Workspace must exist and not be deleted
     const workspace = await prisma.workspace.findFirst({
       where: { id: workspaceId, deletedAt: null },
-      select: { id: true, name: true, websiteConfig: true, websiteEnabled: true, contactEmail: true },
+      select: { id: true, name: true, websiteConfig: true, websiteEnabled: true, contactEmail: true, verifiedContactEmails: true },
     });
 
     // The form only exists on a band's published website. Without this check

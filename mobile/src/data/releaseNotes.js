@@ -16,6 +16,16 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.11',
+    date: '2026-12-07',
+    items: [
+      { kind: 'security', text: 'Workspace exports no longer include other members\' direct messages or private channels you are not in.' },
+      { kind: 'security', text: 'Admins can no longer set a member\'s password. "Reset Password" now emails the member a reset link.' },
+      { kind: 'security', text: 'Band website: a new contact email must be confirmed from a link we send to it before website messages are delivered there.' },
+      { kind: 'fixed', text: 'Band website: redeploying no longer reverses a changed site address.' },
+    ],
+  },
+  {
     version: '1.08.10',
     date: '2026-12-07',
     items: [

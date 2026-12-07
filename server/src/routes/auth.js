@@ -1274,18 +1274,19 @@ router.post('/logout-all', authenticate, async (req, res) => {
   }
 });
 
-// Send password reset email helper
+// Send password reset email helper. Returns whether the mail was accepted
+// (the Resend SDK reports most failures in `error` rather than throwing).
 const sendPasswordResetEmail = async (email, token) => {
   if (!resend) {
     if (process.env.NODE_ENV !== 'production') {
       console.log('Email not configured. Password reset email would be sent.');
     }
-    return;
+    return false;
   }
 
   const resetUrl = `${CLIENT_BASE_URL}/reset-password?token=${token}`;
 
-  await resend.emails.send({
+  const { error } = await resend.emails.send({
     from: 'BandChat <noreply@' + (process.env.RESEND_DOMAIN || 'resend.dev') + '>',
     to: email,
     subject: 'Reset your BandChat password',
@@ -1298,6 +1299,30 @@ const sendPasswordResetEmail = async (email, token) => {
       <p>If you didn't request this, you can safely ignore this email.</p>
     `
   });
+  if (error) {
+    console.error('Password reset email failed to send:', error);
+    return false;
+  }
+  return true;
+};
+
+/**
+ * Store a fresh one-hour reset token for the user and email them the link.
+ * The only way anyone other than the account holder can start a password
+ * change: the new password is always chosen by whoever can read the mailbox.
+ * @param {{ id: string, email: string }} user
+ * @returns {Promise<boolean>} whether the email was accepted for delivery
+ */
+export const issuePasswordReset = async (user) => {
+  const resetToken = crypto.randomBytes(32).toString('hex');
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      passwordResetToken: hashRefreshToken(resetToken),
+      passwordResetExpires: new Date(Date.now() + 60 * 60 * 1000), // 1 hour
+    }
+  });
+  return sendPasswordResetEmail(user.email, resetToken);
 };
 
 // Forgot password - request reset email
@@ -1319,21 +1344,7 @@ router.post('/forgot-password', authLimiter, async (req, res) => {
       return res.json({ message: 'If an account exists with this email, a reset link has been sent.' });
     }
 
-    // Generate reset token and hash it before storage
-    const resetToken = crypto.randomBytes(32).toString('hex');
-    const hashedResetToken = hashRefreshToken(resetToken);
-    const resetExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        passwordResetToken: hashedResetToken,
-        passwordResetExpires: resetExpires
-      }
-    });
-
-    // Send unhashed token to user via email
-    await sendPasswordResetEmail(user.email, resetToken);
+    await issuePasswordReset(user);
 
     res.json({ message: 'If an account exists with this email, a reset link has been sent.' });
   } catch (error) {

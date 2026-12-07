@@ -4,7 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { authenticate, isSystemAdmin } from '../middleware/auth.js';
 import prisma from '../lib/prisma.js';
 import { logAudit } from '../lib/audit.js';
-import { listAllObjects, deleteFile, isConfigured as isR2Configured } from '../lib/storage.js';
+import { listAllObjects, deleteFile, isUploadObjectKey, isConfigured as isR2Configured } from '../lib/storage.js';
 import { deleteUploadedFiles } from '../lib/uploadRefs.js';
 import { createBackup, listBackups, getBackupStream, cleanupOldBackups, previewBackup, restoreFromBackup, createWorkspaceBackup, listWorkspaceBackups, previewWorkspaceBackup, restoreWorkspaceBackup, cleanupWorkspaceBackups } from '../services/backup.js';
 
@@ -374,9 +374,13 @@ router.get('/storage/stats', async (req, res) => {
 
 // Shared helper: find orphaned R2 files (not referenced by any DB record)
 async function findOrphans() {
-  const r2Objects = await listAllObjects();
+  // Only user uploads can be orphans. The bucket also holds the database and
+  // workspace backups (backups/), which no database row points at — without
+  // this filter every backup was reported as an orphan and a cleanup run
+  // would have deleted them all.
+  const r2Objects = (await listAllObjects()).filter((obj) => isUploadObjectKey(obj.key));
 
-  const [attachments, songAttachments, recordings, gigMedia, users, bandMembers, timelineEvents] = await Promise.all([
+  const [attachments, songAttachments, recordings, gigMedia, users, bandMembers, timelineEvents, venues, workspaces] = await Promise.all([
     // thumbnailUrl matters as much as url here: every generated thumbnail lives
     // in R2 under thumbnails/, and leaving it out of knownUrls marks all of them
     // orphaned — a cleanup run would then delete every live message thumbnail
@@ -393,6 +397,9 @@ async function findOrphans() {
     prisma.user.findMany({ where: { avatarUrl: { not: null }, deletedAt: undefined }, select: { avatarUrl: true } }),
     prisma.bandMember.findMany({ where: { imageUrl: { not: null } }, select: { imageUrl: true } }),
     prisma.timelineEvent.findMany({ where: { imageUrl: { not: null } }, select: { imageUrl: true } }),
+    prisma.venue.findMany({ where: { imageUrl: { not: null } }, select: { imageUrl: true } }),
+    // Same soft-delete bypass as users: a workspace in its grace period keeps its avatar.
+    prisma.workspace.findMany({ where: { avatarUrl: { not: null }, deletedAt: undefined }, select: { avatarUrl: true } }),
   ]);
 
   const knownUrls = new Set();
@@ -406,6 +413,8 @@ async function findOrphans() {
   for (const u of users) if (u.avatarUrl) knownUrls.add(u.avatarUrl);
   for (const b of bandMembers) if (b.imageUrl) knownUrls.add(b.imageUrl);
   for (const t of timelineEvents) if (t.imageUrl) knownUrls.add(t.imageUrl);
+  for (const v of venues) if (v.imageUrl) knownUrls.add(v.imageUrl);
+  for (const w of workspaces) if (w.avatarUrl) knownUrls.add(w.avatarUrl);
 
   const r2PublicUrl = process.env.R2_PUBLIC_URL || '';
   const orphans = r2Objects.filter(obj => !knownUrls.has(`${r2PublicUrl}/${obj.key}`));
@@ -466,6 +475,9 @@ router.post('/storage/cleanup', async (req, res) => {
     let deleted = 0;
     let freedBytes = 0;
     for (const orphan of orphans) {
+      // Belt and braces: never delete outside the upload folders, whatever
+      // findOrphans returned.
+      if (!isUploadObjectKey(orphan.key)) continue;
       try {
         await deleteFile(orphan.key);
         deleted++;

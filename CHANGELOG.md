@@ -2,6 +2,22 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.11] - 2026-12-07
+
+Six fixes from the 7 December code review. Web build, lint and server module loads pass; the upload limiter was exercised with real multipart uploads (declared-size and chunked) against a local Express + multer instance. **Not run against the production database, R2, Resend or a device.** Server tests could not be run locally (no test database).
+
+### Security
+
+- **Admin orphan cleanup could delete every backup.** The orphan scan listed the whole storage bucket and called anything no database row pointed at an orphan. Database and workspace backups live in the same bucket under `backups/` and are never referenced by a row, so a real (non-dry-run) cleanup would have deleted all of them; venue images and workspace avatars were also missing from its reference list. The scan now only considers the user-upload folders, includes those two columns, and the delete loop refuses any key outside the upload folders. `server/src/routes/admin.js`, `server/src/lib/storage.js` (`isUploadObjectKey`).
+- **Workspace export no longer includes other people's private conversations.** `GET /api/workspaces/:id/export` returned every direct message and every private channel in the workspace to any admin, although admins cannot read those in the app. It now exports public channels, private channels the exporter belongs to, the exporter's own direct messages, and no personal calendar entries other than the exporter's. `server/src/routes/workspaces.js`.
+- **Workspace admins can no longer set a member's password.** "Reset Password" let an admin type a new password for a member. Passwords belong to the whole account, so that gave the admin the member's other workspaces too, without the member being told. The action now emails the member the ordinary one-hour reset link (web: confirm dialog in Settings → Members; mobile: confirm alert), limited to 10 per admin per hour. Older app versions that still send a password get a clear message that a link was emailed instead. `POST /api/workspaces/:workspaceId/members/:userId/reset-password`, `issuePasswordReset()` in `server/src/routes/auth.js`, `SettingsModal.jsx`, `WorkspaceMembersScreen.js`.
+- **Uploads can no longer exhaust server memory.** Files are buffered in memory before any check runs, at up to 500MB each and five per request, so a few requests from any account could take the server down. A new guard in front of the upload parser caps bytes in flight: 600MB per request, 1GB per user, 1.5GB across everyone (`UPLOAD_INFLIGHT_BYTES` overrides the total). Requests over a cap are refused with 413 or "uploads are busy, try again" (503) before being read. Side effects: one multi-file upload can no longer total more than 600MB, and a third simultaneous very large upload may be asked to retry. Files are still buffered in memory within those caps; streaming to disk remains the fuller fix. `server/src/lib/uploadBudget.js`, `server/src/routes/uploads.js`.
+- **Website contact addresses must be confirmed before form mail is sent to them.** Any admin could point a site's contact email at any address and use the public song-request or contact form to send that address mail from BandChat. A contact email (website settings or workspace defaults) now receives website form mail only after its owner opens an emailed link and presses Confirm; until then the mail goes to the workspace admins, as it does when no contact email is set. The email addresses of the workspace's own admins need no confirmation. Addresses saved before this release are treated as confirmed, once, at the first server start. Website settings show "Not confirmed yet" with **Send again** (web and mobile). The song-request form also now requires a published website, like the contact form. New `Workspace.verifiedContactEmails` / `contactEmailsBackfilled`; `server/src/lib/contactEmailVerification.js`; `GET`/`POST /api/website/contact-email/confirm`; `POST /api/website/:workspaceId/contact-email/verify`.
+
+### Fixed
+
+- **Website: Deploy no longer undoes Change address.** The deploy route did not read the saved site address, so redeploying fell back to the site's original name and saved it again, reversing a change made with "Change address" (v1.08.08). `server/src/routes/website.js`.
+
 ## [1.08.10] - 2026-12-07
 
 Web build and lint pass. Not run in a browser or on a device.
