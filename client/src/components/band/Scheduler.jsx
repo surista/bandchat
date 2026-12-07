@@ -25,7 +25,7 @@ const MAX_DATES = 31;
  * Scheduler — propose an event with candidate dates; everyone answers
  * yes / maybe / no on each date. Mobile twin: SchedulerScreen.js.
  */
-function Scheduler({ workspaceId, isAdmin = false }) {
+function Scheduler({ workspaceId, isAdmin = false, onCreateEvent }) {
   const { user } = useAuth();
   const { socket } = useSocket();
   const toast = useToast();
@@ -36,6 +36,8 @@ function Scheduler({ workspaceId, isAdmin = false }) {
   const [showForm, setShowForm] = useState(false);
   const [editingPoll, setEditingPoll] = useState(null);
   const [deletePollId, setDeletePollId] = useState(null);
+  // { poll, option } after a date is picked — offers to add it to the calendar.
+  const [calendarPrompt, setCalendarPrompt] = useState(null);
 
   const loadPolls = useCallback(async () => {
     try {
@@ -115,7 +117,10 @@ function Scheduler({ workspaceId, isAdmin = false }) {
       replacePoll(await api.closeDatePoll(poll.id, chosenOptionId));
     } catch (err) {
       toast.error(err.message || 'Could not close it');
+      return;
     }
+    const option = chosenOptionId ? poll.options.find(o => o.id === chosenOptionId) : null;
+    if (option && onCreateEvent) setCalendarPrompt({ poll, option });
   };
 
   const handleReopen = async (poll) => {
@@ -207,6 +212,19 @@ function Scheduler({ workspaceId, isAdmin = false }) {
         )}
       </div>
 
+      <ConfirmDialog
+        isOpen={!!calendarPrompt}
+        title="Add to the calendar?"
+        message={calendarPrompt ? `${formatPollDate(calendarPrompt.option.date)} is picked for "${calendarPrompt.poll.title}". Create a calendar event for it now?` : ''}
+        confirmText="Create Event"
+        cancelText="Not Now"
+        onConfirm={() => {
+          const { poll, option } = calendarPrompt;
+          setCalendarPrompt(null);
+          onCreateEvent({ title: poll.title, date: option.date, notes: option.note || '' });
+        }}
+        onCancel={() => setCalendarPrompt(null)}
+      />
       {showForm && <DatePollForm onSave={handleCreate} onClose={() => setShowForm(false)} />}
       {editingPoll && <DatePollForm poll={editingPoll} onSave={handleEdit} onClose={() => setEditingPoll(null)} />}
 

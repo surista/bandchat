@@ -345,7 +345,7 @@ function GigListCard({ gig, isAdmin, currentUserId, getTypeColor, getStatusBadge
   );
 }
 
-function GigCalendar({ workspaceId, workspace, focusGigId }) {
+function GigCalendar({ workspaceId, workspace, focusGigId, newEventDraft = null }) {
   const { user } = useAuth();
   const { socket } = useSocket();
   const toast = useToast();
@@ -368,6 +368,8 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
   const [showForm, setShowForm] = useState(false);
   const [editingGig, setEditingGig] = useState(null);
   const [selectedDate, setSelectedDate] = useState(null);
+  // Part-filled new event handed over by the Scheduler after a date is picked.
+  const [eventDraft, setEventDraft] = useState(null);
   // Default to list view on mobile for better usability
   const [view, setView] = useState(() => window.innerWidth < 768 ? 'list' : 'calendar');
   const [listMode, setListMode] = useState('compact'); // 'compact' or 'cards'
@@ -487,6 +489,17 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
     }
   }, [focusGigId, gigs, loading]);
 
+  // Arriving from the Scheduler: open the new-event form on the picked date.
+  // Waits for the first load so the form has setlists and previous events.
+  const openedDraftRef = useRef(null);
+  useEffect(() => {
+    if (!newEventDraft || loading || openedDraftRef.current === newEventDraft) return;
+    openedDraftRef.current = newEventDraft;
+    setEditingGig(null);
+    setEventDraft(newEventDraft);
+    setShowForm(true);
+  }, [newEventDraft, loading]);
+
   const loadData = async () => {
     try {
       setLoading(true);
@@ -534,6 +547,7 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
       setShowForm(false);
       setEditingGig(null);
       setSelectedDate(null);
+      setEventDraft(null);
       loadConflicts();
     } catch (err) {
       throw err;
@@ -1637,12 +1651,14 @@ function GigCalendar({ workspaceId, workspace, focusGigId }) {
         <GigForm
           gig={editingGig}
           defaultDate={selectedDate}
+          draft={editingGig ? null : eventDraft}
           setlists={setlists}
           onSave={handleSaveGig}
           onClose={() => {
             setShowForm(false);
             setEditingGig(null);
             setSelectedDate(null);
+            setEventDraft(null);
           }}
           onDelete={(gigId) => {
             setShowForm(false);

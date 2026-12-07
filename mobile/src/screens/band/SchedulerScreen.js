@@ -279,15 +279,35 @@ export default function SchedulerScreen({ navigation, route }) {
       successNotification();
     } catch (err) {
       Alert.alert('Error', err.message || 'Could not close it');
+      return;
     }
-  }, [replacePoll]);
+    // A date was picked: offer to put it on the calendar. Opens the normal
+    // new-event form part-filled rather than creating anything silently —
+    // the Scheduler doesn't know the event type, time or venue.
+    const option = chosenOptionId ? poll.options.find(o => o.id === chosenOptionId) : null;
+    if (!option) return;
+    Alert.alert(
+      'Add to the calendar?',
+      `${formatPollDate(option.date)} is picked for "${poll.title}". Create a calendar event for it now?`,
+      [
+        { text: 'Not Now', style: 'cancel' },
+        {
+          text: 'Create Event',
+          onPress: () => navigation.navigate('GigDetail', {
+            workspaceId,
+            prefill: { title: poll.title, date: option.date, notes: option.note || '' },
+          }),
+        },
+      ],
+    );
+  }, [replacePoll, navigation, workspaceId]);
 
   // Picking closes the item, so confirm first — the button sits right under
   // the answer buttons and is easy to hit by accident.
   const confirmPick = useCallback((poll, option) => {
     Alert.alert(
       'Pick this date?',
-      `${formatPollDate(option.date)}${option.note ? ` · ${option.note}` : ''}\n\nThis closes "${poll.title}" and marks the date as picked. You can reopen it later.`,
+      `${formatPollDate(option.date)}${option.note ? ` · ${option.note}` : ''}\n\nThis closes "${poll.title}" and marks the date as picked. You can then add it to the calendar.`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Pick Date', onPress: () => closePoll(poll, option.id) },

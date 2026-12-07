@@ -59,8 +59,11 @@ const GIG_TYPES = ['GIG', 'REHEARSAL', 'RECORDING', 'OTHER'];
 const GIG_STATUSES = ['SCHEDULED', 'COMPLETED', 'CANCELLED'];
 
 export default function GigDetailScreen({ navigation, route }) {
-  const { gigId, workspaceId, editing: startEditing } = route.params;
+  const { gigId, workspaceId, editing: startEditing, prefill } = route.params;
   const isNew = !gigId;
+  // A new event can arrive part-filled (the Scheduler passes the picked date):
+  // { title, date: 'YYYY-MM-DD', notes }. Ignored when opening an existing event.
+  const draft = isNew ? prefill : null;
   const { user } = useAuth()
   const { isTablet, contentMaxWidth } = useLayout();
   const { colors, mode } = useTheme();
@@ -79,10 +82,15 @@ export default function GigDetailScreen({ navigation, route }) {
   const [isLocked, setIsLocked] = useState(false);
 
   // Form
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(draft?.title || '');
   const [type, setType] = useState('GIG');
   const [status, setStatus] = useState('SCHEDULED');
-  const [date, setDate] = useState(new Date());
+  const [date, setDate] = useState(() => {
+    // Build the day from its parts: new Date('YYYY-MM-DD') is UTC midnight,
+    // which is the previous day in timezones behind UTC.
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(draft?.date || '');
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+  });
   const [endDate, setEndDate] = useState(null);
   const [multiDay, setMultiDay] = useState(false);
   const [startTime, setStartTime] = useState('');
@@ -93,7 +101,7 @@ export default function GigDetailScreen({ navigation, route }) {
   const [venue, setVenue] = useState('');
   const [address, setAddress] = useState('');
   const [pay, setPay] = useState('');
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(draft?.notes || '');
 
   // Currency
   const [currencySymbol, setCurrencySymbol] = useState('$');

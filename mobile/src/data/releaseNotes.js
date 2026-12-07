@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.10',
+    date: '2026-12-07',
+    items: [
+      { kind: 'added', text: 'Scheduler: after you pick a date, you can add it straight to the calendar. The new-event form opens with the title and date already filled in.' },
+    ],
+  },
+  {
     version: '1.08.09',
     date: '2026-12-07',
     items: [

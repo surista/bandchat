@@ -181,7 +181,7 @@ const BAND_VIEW_EXTRA_PROPS = {
   archive: (ctx) => ({ isAdmin: ctx.isAdmin, workspace: ctx.workspace }),
   timeline: (ctx) => ({ isAdmin: ctx.isAdmin }),
   kitty: (ctx) => ({ isAdmin: ctx.isAdmin }),
-  scheduler: (ctx) => ({ isAdmin: ctx.isAdmin }),
+  scheduler: (ctx) => ({ isAdmin: ctx.isAdmin, onCreateEvent: ctx.onCreateEvent }),
   'all-messages': (ctx) => ({ onSelectChannel: ctx.onSelectChannel }),
   activity: (ctx) => ({ onSelectChannel: ctx.onSelectChannel }),
   venues: (ctx) => ({ workspace: ctx.workspace, isAdmin: ctx.isAdmin }),
@@ -1124,7 +1124,7 @@ function WorkspaceView() {
                 {(() => {
                   const BandComponent = BAND_VIEW_COMPONENTS[activeBandView];
                   if (!BandComponent) return null;
-                  const extraProps = BAND_VIEW_EXTRA_PROPS[activeBandView]?.({ workspace, isAdmin, onSelectChannel: navigateToChannelMessage }) || {};
+                  const extraProps = BAND_VIEW_EXTRA_PROPS[activeBandView]?.({ workspace, isAdmin, onSelectChannel: navigateToChannelMessage, onCreateEvent: (draft) => handleSelectBandView('calendar', { newEventDraft: draft }) }) || {};
                   const keyProp = KEYED_BAND_VIEWS.has(activeBandView) ? bandViewKey : undefined;
                   return <BandComponent key={keyProp} workspaceId={workspaceId} {...extraProps} {...(bandViewProps || {})} />;
                 })()}

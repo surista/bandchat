@@ -193,7 +193,7 @@ const MEDIA_TYPE_META = {
   link: { icon: '🔗', label: 'Link', color: 'text-cyan-400' },
 };
 
-function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConfirm, onReject, isAdmin, workspaceId, workspace, workspaceMembers = [], previousEvents = [], onMediaChange }) {
+function GigForm({ gig, defaultDate, draft = null, setlists, onSave, onClose, onDelete, onConfirm, onReject, isAdmin, workspaceId, workspace, workspaceMembers = [], previousEvents = [], onMediaChange }) {
   const { user } = useAuth();
   const { socket } = useSocket();
   const toast = useToast();
@@ -206,6 +206,8 @@ function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConf
 
   const getDefaultDate = () => {
     if (gig?.date) return format(new Date(gig.date), 'yyyy-MM-dd');
+    // `draft` part-fills a new event (the Scheduler passes the picked date).
+    if (/^\d{4}-\d{2}-\d{2}$/.test(draft?.date || '')) return draft.date;
     if (defaultDate) return format(defaultDate, 'yyyy-MM-dd');
     return format(new Date(), 'yyyy-MM-dd');
   };
@@ -248,7 +250,7 @@ function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConf
   };
 
   const [formData, setFormData] = useState({
-    title: gig?.title || '',
+    title: gig?.title || (gig ? '' : draft?.title || ''),
     type: gig?.type || workspace?.defaultEventType || 'REHEARSAL',
     startDate: getDefaultDate(),
     endDate: getEndDate(),
@@ -260,7 +262,7 @@ function GigForm({ gig, defaultDate, setlists, onSave, onClose, onDelete, onConf
     performanceStartTime: gig?.performanceStartTime || '',
     venue: gig?.venue || (gig ? '' : workspace?.defaultVenue || ''),
     address: gig?.address || '',
-    notes: gig?.notes || '',
+    notes: gig?.notes || (gig ? '' : draft?.notes || ''),
     pay: gig?.pay || '',
     status: gig?.status || 'SCHEDULED',
     isLocked: gig?.isLocked || false,

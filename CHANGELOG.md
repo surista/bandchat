@@ -2,6 +2,16 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.10] - 2026-12-07
+
+Web build and lint pass. Not run in a browser or on a device.
+
+### Added
+
+- **Scheduler: add the picked date to the calendar (web + mobile).** Picking a date only closed the item and marked it "Picked"; someone then had to create the calendar event by hand. After a date is picked, the Scheduler now asks **Add to the calendar?** — **Create Event** opens the normal new-event form with the item's title, the picked date and that date's time/note already filled in, ready to set the type, time and venue; **Not Now** leaves things as before. Nothing is created until the form is saved. Whoever can pick the date (the proposer or a workspace admin) gets the prompt; creating events was already open to every member. Closing without picking doesn't prompt.
+  - Web: `Scheduler.jsx` hands a draft to the Calendar view (`newEventDraft` → `GigForm`'s new `draft` prop) via `WorkspaceView.jsx`. Not offered when the Scheduler is in the split-view right pane.
+  - Mobile: `SchedulerScreen.js` navigates to `GigDetail` with a `prefill` param.
+
 ## [1.08.09] - 2026-12-07
 
 Lint passes. Not run on a device.
