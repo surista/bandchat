@@ -779,6 +779,16 @@ function WorkspaceView() {
     );
   };
 
+  // The channel list is only refetched now and then, so its `lastRead` went
+  // stale: reopening a channel later in the same session treated everything
+  // since page load as unread and jumped back to that old "first unread"
+  // message instead of the latest one.
+  const handleChannelRead = useCallback((channelId) => {
+    const lastRead = new Date().toISOString();
+    setChannels(prev => prev.map(c => (c.id === channelId ? { ...c, lastRead } : c)));
+    setDirectMessages(prev => prev.map(dm => (dm.id === channelId ? { ...dm, lastRead } : dm)));
+  }, []);
+
   const handleUpdateUnread = useCallback((count) => {
     if (selectedChannel) updateChannelUnread(selectedChannel.id, count);
   }, [selectedChannel?.id]);
@@ -974,6 +984,7 @@ function WorkspaceView() {
             // semantics. Closing the split is the user's escape hatch.
             onOpenThread={() => {}}
             onUpdateUnread={handleUpdateUnread}
+            onChannelRead={handleChannelRead}
             openThreadId={null}
             onOpenSearch={handleOpenSearch}
             onStartDM={handleStartDM}
@@ -1137,6 +1148,7 @@ function WorkspaceView() {
                 workspace={workspace}
                 onOpenThread={setSelectedThread}
                 onUpdateUnread={handleUpdateUnread}
+            onChannelRead={handleChannelRead}
                 openThreadId={selectedThread?.id || null}
                 onOpenSearch={handleOpenSearch}
                 onStartDM={handleStartDM}

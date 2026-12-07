@@ -32,7 +32,7 @@ import { onActivateKey } from '../../utils/a11y';
  * @param {function} props.onOpenThread - Callback when user clicks to open a thread
  * @param {function} props.onUpdateUnread - Callback to update unread count (called with 0 on channel select)
  */
-function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThreadId, onOpenSearch, onStartDM, onMuteChannel, onAddToLibrary, channels, onSelectChannel, onSplitRight, handlesDeepLinks = true }) {
+function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, onChannelRead, openThreadId, onOpenSearch, onStartDM, onMuteChannel, onAddToLibrary, channels, onSelectChannel, onSplitRight, handlesDeepLinks = true }) {
   const { user } = useAuth();
   const { socket, joinChannel, startTyping, stopTyping, presenceMap } = useSocket();
   const isOnline = useOnlineStatus();
@@ -187,6 +187,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
 
   const lastReadAtRef = useRef(null);
   const firstUnreadMessageIdRef = useRef(null);
+  const stickToBottomRef = useRef(false);
   // Tracks which `${channelId}:${highlightMessageId}` pair has already had an
   // anchored-fetch attempt (successful or not), whether that happened inside
   // the channel-init effect below or the same-channel re-target effect
@@ -290,6 +291,7 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
         // that arrive after join will correctly be "after" the read timestamp
         try {
           await api.markChannelRead(channel.id);
+          onChannelRead?.(channel.id);
         } catch (err) {
           console.error('Failed to mark channel as read:', err);
         }
@@ -389,6 +391,32 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
       setShouldScrollToBottom(false);
     }
   }, [shouldScrollToBottom, messages, loading]);
+
+  // Stay pinned to the latest message while content below the fold is still
+  // growing. Images, YouTube thumbnails and link previews have no reserved
+  // height and load after the initial scroll-to-bottom, which left the view
+  // short of the newest message. While the user is at the bottom, any growth
+  // re-pins; scrolling up releases it.
+  useEffect(() => {
+    const container = messagesContainerRef.current;
+    if (!container || loading || typeof ResizeObserver === 'undefined') return undefined;
+    const atBottom = () =>
+      !hasNewerRef.current &&
+      container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+    // Opening on a first-unread message scrolls away from the bottom a moment
+    // later; don't fight that.
+    stickToBottomRef.current = !firstUnreadMessageIdRef.current && atBottom();
+    const onScroll = () => { stickToBottomRef.current = atBottom(); };
+    container.addEventListener('scroll', onScroll, { passive: true });
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current) container.scrollTop = container.scrollHeight;
+    });
+    Array.from(container.children).forEach(child => observer.observe(child));
+    return () => {
+      container.removeEventListener('scroll', onScroll);
+      observer.disconnect();
+    };
+  }, [channel.id, loading]);
 
   // Re-join channel room and refresh messages on socket reconnection
   // (server loses room memberships, and messages sent during disconnect are missed)
@@ -641,7 +669,8 @@ function ChannelView({ channel, workspace, onOpenThread, onUpdateUnread, openThr
           id: message.id,
           text: `${message.author?.displayName || 'Someone'}: ${message.content || 'sent an attachment'}`,
         });
-        api.markChannelRead(channelIdRef.current);
+        const readChannelId = channelIdRef.current;
+        api.markChannelRead(readChannelId).then(() => onChannelRead?.(readChannelId)).catch(() => {});
       }
     }
   };

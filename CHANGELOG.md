@@ -2,6 +2,16 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.13] - 2026-12-07
+
+Web build and lint pass. Not run in a browser.
+
+### Fixed
+
+- **Web: opening a channel shows the latest message again.** Two causes:
+  - The channel list's "last read" time was only refreshed when the list was refetched, never when a channel was actually read. Reopening a channel later in the same session therefore treated everything since that refresh as unread and scrolled back to that old "first unread" message. `ChannelView` now reports each successful mark-as-read (`onChannelRead`) and `WorkspaceView` stamps the channel's `lastRead`. Opening a channel that really has unread messages still lands on the first unread one.
+  - Images, YouTube thumbnails and link previews have no reserved height and load after the initial scroll-to-bottom, pushing the newest messages below the fold. While the view is at the bottom, a `ResizeObserver` now keeps it pinned as content grows; scrolling up releases it. `client/src/components/channels/ChannelView.jsx`.
+
 ## [1.08.12] - 2026-12-07
 
 Lint passes. Not run on a device.

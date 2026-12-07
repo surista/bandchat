@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.13',
+    date: '2026-12-07',
+    items: [
+      { kind: 'fixed', text: 'Web: opening a channel shows the latest message again instead of jumping back to older messages.' },
+    ],
+  },
+  {
     version: '1.08.12',
     date: '2026-12-07',
     items: [
