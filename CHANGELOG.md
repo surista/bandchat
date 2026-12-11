@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.15] - 2026-12-11
+
+Web build and lint pass. Not run in a browser.
+
+### Fixed
+
+- **Web: the setlist on a calendar entry opens the setlist.** Mobile's event screen links each attached setlist to its setlist page; on web the only place a gig's setlist appeared was the picker in the event form, which went nowhere. Each chosen setlist in the event form now has an **Open** link (it also works for members who can only view the event, and asks first if the form has unsaved edits), and the setlist names on calendar list cards are links. Both open the setlist in Setlists. `GigForm.jsx`, `GigCalendar.jsx`, `SetlistList.jsx` (`openSetlistId`), `WorkspaceView.jsx` (`onOpenSetlist`).
+
 ## [1.08.14] - 2026-12-11
 
 Web build and lint pass. New server tests were written (`server/tests/channels.test.js`) but not run: no test database on this machine. Not run in a browser or on a device.

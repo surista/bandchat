@@ -193,7 +193,7 @@ const MEDIA_TYPE_META = {
   link: { icon: '🔗', label: 'Link', color: 'text-cyan-400' },
 };
 
-function GigForm({ gig, defaultDate, draft = null, setlists, onSave, onClose, onDelete, onConfirm, onReject, isAdmin, workspaceId, workspace, workspaceMembers = [], previousEvents = [], onMediaChange }) {
+function GigForm({ gig, defaultDate, draft = null, setlists, onOpenSetlist, onSave, onClose, onDelete, onConfirm, onReject, isAdmin, workspaceId, workspace, workspaceMembers = [], previousEvents = [], onMediaChange }) {
   const { user } = useAuth();
   const { socket } = useSocket();
   const toast = useToast();
@@ -203,6 +203,15 @@ function GigForm({ gig, defaultDate, draft = null, setlists, onSave, onClose, on
   // Read-only mode: locked events, OR shared events the user didn't create (non-admin)
   const isCreator = !gig || gig.createdById === user?.id;
   const readOnly = (gig?.isLocked && !isAdmin) || (gig && !isCreator && !isAdmin);
+
+  // "Open" next to a chosen setlist leaves the calendar for that setlist.
+  // Any field edited since the form opened would be lost, so ask first.
+  const formDirtyRef = useRef(false);
+  const [leaveForSetlistId, setLeaveForSetlistId] = useState(null);
+  const handleOpenSetlist = (setlistId) => {
+    if (formDirtyRef.current) setLeaveForSetlistId(setlistId);
+    else onOpenSetlist(setlistId);
+  };
 
   const getDefaultDate = () => {
     if (gig?.date) return format(new Date(gig.date), 'yyyy-MM-dd');
@@ -673,7 +682,7 @@ function GigForm({ gig, defaultDate, draft = null, setlists, onSave, onClose, on
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className={readOnly ? 'pointer-events-none opacity-75' : ''}>
+          <form onSubmit={handleSubmit} onChange={() => { formDirtyRef.current = true; }} className={readOnly ? 'pointer-events-none opacity-75' : ''}>
             <div className="space-y-4">
               <div className="relative">
                 <label className="modal-label" htmlFor="gig-title">
@@ -1489,9 +1498,19 @@ function GigForm({ gig, defaultDate, draft = null, setlists, onSave, onClose, on
                                 <option key={s.id} value={s.id}>{s.name}</option>
                               ))}
                             </select>
+                            {onOpenSetlist && setId && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenSetlist(setId)}
+                                className="pointer-events-auto px-2 text-indigo-400 hover:text-indigo-300 text-sm font-medium min-h-[36px] whitespace-nowrap"
+                                aria-label={`Open setlist ${setlists.find(s => s.id === setId)?.name || ''}`}
+                              >
+                                Open
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => setSelectedSets(selectedSets.filter((_, i) => i !== index))}
+                              onClick={() => { formDirtyRef.current = true; setSelectedSets(selectedSets.filter((_, i) => i !== index)); }}
                               className="p-2 text-red-400 hover:text-red-300 min-w-[36px] min-h-[36px]"
                               aria-label="Remove set"
                             >
@@ -1897,6 +1916,15 @@ function GigForm({ gig, defaultDate, draft = null, setlists, onSave, onClose, on
             </div>
           </form>
         </div>
+        <ConfirmDialog
+          isOpen={leaveForSetlistId !== null}
+          title="Open setlist?"
+          message="Changes you've made to this event haven't been saved and will be lost."
+          confirmText="Open setlist"
+          cancelText="Keep editing"
+          onConfirm={() => { const id = leaveForSetlistId; setLeaveForSetlistId(null); onOpenSetlist(id); }}
+          onCancel={() => setLeaveForSetlistId(null)}
+        />
         <ConfirmDialog
           isOpen={deletingCommentId !== null}
           title="Delete Comment"

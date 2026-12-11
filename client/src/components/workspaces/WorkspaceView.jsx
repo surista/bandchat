@@ -174,7 +174,7 @@ const PRO_ONLY_VIEWS = {
 const BAND_VIEW_EXTRA_PROPS = {
   songs: (ctx) => ({ workspaceName: ctx.workspace?.name }),
   setlists: (ctx) => ({ workspaceName: ctx.workspace?.name, workspace: ctx.workspace }),
-  calendar: (ctx) => ({ workspace: ctx.workspace }),
+  calendar: (ctx) => ({ workspace: ctx.workspace, onOpenSetlist: ctx.onOpenSetlist }),
   availability: (ctx) => ({ workspace: ctx.workspace }),
   members: (ctx) => ({ workspace: ctx.workspace }),
   announcements: (ctx) => ({ workspace: ctx.workspace }),
@@ -1153,7 +1153,7 @@ function WorkspaceView() {
                 {(() => {
                   const BandComponent = BAND_VIEW_COMPONENTS[activeBandView];
                   if (!BandComponent) return null;
-                  const extraProps = BAND_VIEW_EXTRA_PROPS[activeBandView]?.({ workspace, isAdmin, onSelectChannel: navigateToChannelMessage, onCreateEvent: (draft) => handleSelectBandView('calendar', { newEventDraft: draft }) }) || {};
+                  const extraProps = BAND_VIEW_EXTRA_PROPS[activeBandView]?.({ workspace, isAdmin, onSelectChannel: navigateToChannelMessage, onCreateEvent: (draft) => handleSelectBandView('calendar', { newEventDraft: draft }), onOpenSetlist: (setlistId) => handleSelectBandView('setlists', { openSetlistId: setlistId }) }) || {};
                   const keyProp = KEYED_BAND_VIEWS.has(activeBandView) ? bandViewKey : undefined;
                   return <BandComponent key={keyProp} workspaceId={workspaceId} {...extraProps} {...(bandViewProps || {})} />;
                 })()}

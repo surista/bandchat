@@ -143,7 +143,7 @@ function GigCompactRow({ gig, isAdmin, currentUserId, getTypeColor, formatTimeRa
   );
 }
 
-function GigListCard({ gig, isAdmin, currentUserId, getTypeColor, getStatusBadge, formatTimeRange, formatDateRange, onEdit, onDuplicate, onComplete, onDelete, onContextMenu, getGoogleCalendarUrl }) {
+function GigListCard({ gig, isAdmin, currentUserId, getTypeColor, getStatusBadge, formatTimeRange, formatDateRange, onEdit, onDuplicate, onComplete, onDelete, onContextMenu, getGoogleCalendarUrl, onOpenSetlist }) {
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const isCreator = !!currentUserId && gig.createdById === currentUserId;
   const canEdit = !gig.isExternal && (isAdmin || (isCreator && !gig.isLocked));
@@ -253,10 +253,27 @@ function GigListCard({ gig, isAdmin, currentUserId, getTypeColor, getStatusBadge
             <div className="text-[var(--color-text-muted)] text-sm mt-1">
               <span className="text-indigo-400">🎵 {gig.setlists.length} Sets:</span>
               <span className="ml-2">
-                {gig.setlists
+                {[...gig.setlists]
                   .sort((a, b) => a.setNumber - b.setNumber)
-                  .map(gs => gs.setlist?.name || `Set ${gs.setNumber}`)
-                  .join(' → ')}
+                  .map((gs, i) => {
+                    const name = gs.setlist?.name || `Set ${gs.setNumber}`;
+                    const id = gs.setlist?.id || gs.setlistId;
+                    return (
+                      <span key={gs.id || `${id}-${i}`}>
+                        {i > 0 && ' → '}
+                        {onOpenSetlist && id ? (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); onOpenSetlist(id); }}
+                            className="text-indigo-400 hover:text-indigo-300 underline underline-offset-2 py-1"
+                            title="Open setlist"
+                          >
+                            {name}
+                          </button>
+                        ) : name}
+                      </span>
+                    );
+                  })}
               </span>
             </div>
           ) : gig.setlist && (
@@ -345,7 +362,7 @@ function GigListCard({ gig, isAdmin, currentUserId, getTypeColor, getStatusBadge
   );
 }
 
-function GigCalendar({ workspaceId, workspace, focusGigId, newEventDraft = null }) {
+function GigCalendar({ workspaceId, workspace, focusGigId, newEventDraft = null, onOpenSetlist }) {
   const { user } = useAuth();
   const { socket } = useSocket();
   const toast = useToast();
@@ -1581,6 +1598,7 @@ function GigCalendar({ workspaceId, workspace, focusGigId, newEventDraft = null 
                         onDelete={() => setDeleteGigId(gig.id)}
                         onContextMenu={(pos) => setGigContextMenu({ gigId: gig.id, ...pos })}
                         getGoogleCalendarUrl={getGoogleCalendarUrl}
+                        onOpenSetlist={onOpenSetlist}
                       />
                     ))
                   )}
@@ -1636,6 +1654,7 @@ function GigCalendar({ workspaceId, workspace, focusGigId, newEventDraft = null 
                         onDelete={() => setDeleteGigId(gig.id)}
                         onContextMenu={(pos) => setGigContextMenu({ gigId: gig.id, ...pos })}
                         getGoogleCalendarUrl={getGoogleCalendarUrl}
+                        onOpenSetlist={onOpenSetlist}
                       />
                     ))
                   )}
@@ -1653,6 +1672,7 @@ function GigCalendar({ workspaceId, workspace, focusGigId, newEventDraft = null 
           defaultDate={selectedDate}
           draft={editingGig ? null : eventDraft}
           setlists={setlists}
+          onOpenSetlist={onOpenSetlist}
           onSave={handleSaveGig}
           onClose={() => {
             setShowForm(false);

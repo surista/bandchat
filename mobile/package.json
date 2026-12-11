@@ -1,6 +1,6 @@
 {
   "name": "mobile",
-  "version": "1.08.14",
+  "version": "1.08.15",
   "main": "index.js",
   "scripts": {
     "start": "expo start",

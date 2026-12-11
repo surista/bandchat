@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.15',
+    date: '2026-12-11',
+    items: [
+      { kind: 'fixed', text: 'Web: the setlist on a calendar entry now opens the setlist. Use "Open" next to it in the event, or click its name on the calendar list.' },
+    ],
+  },
+  {
     version: '1.08.14',
     date: '2026-12-11',
     items: [

@@ -124,7 +124,7 @@ const SetlistCard = memo(function SetlistCard({ setlist, onTap, onEdit, onRename
   );
 });
 
-function SetlistList({ workspaceId, workspaceName, workspace }) {
+function SetlistList({ workspaceId, workspaceName, workspace, openSetlistId = null }) {
   const transitionPaddingSecs = workspace?.transitionPaddingSecs;
   const toast = useToast();
   const [setlists, setSetlists] = useState([]);
@@ -181,6 +181,12 @@ function SetlistList({ workspaceId, workspaceName, workspace }) {
       ]);
       setSetlists(setlistsData);
       setSongs(songsData);
+      // Arriving from a calendar entry's setlist link: open that setlist.
+      if (openSetlistId) {
+        const target = setlistsData.find(s => s.id === openSetlistId);
+        if (target) setViewingSetlist(target);
+        else toast.error('That setlist is no longer available');
+      }
     } catch (err) {
       setError(err.message);
     } finally {
