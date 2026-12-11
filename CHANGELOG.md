@@ -2,6 +2,20 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.14] - 2026-12-11
+
+Web build and lint pass. New server tests were written (`server/tests/channels.test.js`) but not run: no test database on this machine. Not run in a browser or on a device.
+
+### Added
+
+- **Make an existing channel private (or public again).** Until now a channel could only be made private when it was created. Workspace admins can now switch a channel from the members panel on web and from channel settings on mobile. Going private keeps the messages and the current member list; everyone else in the workspace loses access immediately and the channel disappears from their list. Going public adds every workspace member. #general cannot be made private. Server: `PUT /api/channels/:channelId` accepts `isPrivate` (admins only), evicts non-members from the channel's socket room and sends them `channel:deleted`; the admin making the change is always kept as a member.
+
+### Changed
+
+- **"Remove member" is only offered in private channels.** A public channel is open to the whole workspace and opening it puts you back on the member list, so removing someone there never lasted. The members list now says who can see the channel and points admins to "Make private".
+- A member removed from a private channel sees it leave their channel list straight away instead of at the next reload.
+- Web: the channel list now picks up renames and public/private changes live (`channel:updated`).
+
 ## [1.08.13] - 2026-12-07
 
 Web build and lint pass. Not run in a browser.

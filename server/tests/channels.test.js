@@ -127,6 +127,102 @@ describe('Channels API', () => {
 
   // ── Channel Members ──
 
+  // ── Public <-> private ──
+
+  describe('PUT /api/channels/:channelId (isPrivate)', () => {
+    let convertId;
+    const listFor = (token) => request(app)
+      .get(`/api/channels/workspace/${workspaceId}`)
+      .set('Authorization', `Bearer ${token}`);
+
+    it('lets a removed member straight back into a public channel', async () => {
+      const created = await request(app)
+        .post(`/api/channels/workspace/${workspaceId}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ name: 'gs-and-keys' });
+      expect(created.status).toBe(201);
+      convertId = created.body.id;
+
+      const removed = await request(app)
+        .delete(`/api/channels/${convertId}/members/${member.user.id}`)
+        .set('Authorization', `Bearer ${admin.token}`);
+      expect(removed.status).toBe(200);
+
+      const list = await listFor(member.token);
+      expect(list.body.some(c => c.id === convertId)).toBe(true);
+    });
+
+    it('rejects a non-admin', async () => {
+      const res = await request(app)
+        .put(`/api/channels/${convertId}`)
+        .set('Authorization', `Bearer ${member.token}`)
+        .send({ isPrivate: true });
+      expect(res.status).toBe(403);
+    });
+
+    it('rejects a non-boolean value', async () => {
+      const res = await request(app)
+        .put(`/api/channels/${convertId}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ isPrivate: 'yes' });
+      expect(res.status).toBe(400);
+    });
+
+    it('makes the channel private and locks out non-members', async () => {
+      const res = await request(app)
+        .put(`/api/channels/${convertId}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ isPrivate: true });
+      expect(res.status).toBe(200);
+      expect(res.body.isPrivate).toBe(true);
+
+      const list = await listFor(member.token);
+      expect(list.body.some(c => c.id === convertId)).toBe(false);
+
+      const open = await request(app)
+        .get(`/api/channels/${convertId}`)
+        .set('Authorization', `Bearer ${member.token}`);
+      expect(open.status).toBe(403);
+
+      // Opening it used to re-add the member; now it must not.
+      const read = await request(app)
+        .post(`/api/channels/${convertId}/read`)
+        .set('Authorization', `Bearer ${member.token}`);
+      expect(read.status).toBe(403);
+      const row = await prisma.channelMember.findUnique({
+        where: { userId_channelId: { userId: member.user.id, channelId: convertId } }
+      });
+      expect(row).toBeNull();
+
+      // The admin who made the change keeps access.
+      const adminList = await listFor(admin.token);
+      expect(adminList.body.some(c => c.id === convertId)).toBe(true);
+    });
+
+    it('makes the channel public again and adds everyone back', async () => {
+      const res = await request(app)
+        .put(`/api/channels/${convertId}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ isPrivate: false });
+      expect(res.status).toBe(200);
+      expect(res.body.isPrivate).toBe(false);
+
+      const row = await prisma.channelMember.findUnique({
+        where: { userId_channelId: { userId: member.user.id, channelId: convertId } }
+      });
+      expect(row).not.toBeNull();
+    });
+
+    it('refuses to make general private', async () => {
+      const general = await prisma.channel.findFirst({ where: { workspaceId, name: 'general' } });
+      const res = await request(app)
+        .put(`/api/channels/${general.id}`)
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ isPrivate: true });
+      expect(res.status).toBe(400);
+    });
+  });
+
   describe('Channel member management', () => {
     it('should add member to private channel', async () => {
       const res = await request(app)

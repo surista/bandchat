@@ -400,6 +400,7 @@ function WorkspaceView() {
 
       socket.on('channel:created', handleChannelCreated);
       socket.on('channel:deleted', handleChannelDeleted);
+      socket.on('channel:updated', handleChannelUpdated);
       socket.on('channel:moved', handleChannelMoved);
       socket.on('member:joined', handleMemberJoined);
       socket.on('member:removed', handleMemberRemoved);
@@ -418,6 +419,7 @@ function WorkspaceView() {
       return () => {
         socket.off('channel:created', handleChannelCreated);
         socket.off('channel:deleted', handleChannelDeleted);
+        socket.off('channel:updated', handleChannelUpdated);
         socket.off('channel:moved', handleChannelMoved);
         socket.off('member:joined', handleMemberJoined);
         socket.off('member:removed', handleMemberRemoved);
@@ -647,7 +649,23 @@ function WorkspaceView() {
   };
 
   const handleChannelCreated = (channel) => {
-    setChannels(prev => [...prev, { ...channel, unreadCount: 0 }]);
+    setChannels(prev => (
+      prev.some(c => c.id === channel.id) ? prev : [...prev, { ...channel, unreadCount: 0 }]
+    ));
+  };
+
+  // Rename, description, or a switch between public and private. Only these
+  // fields are taken from the event: it carries a bare channel row (or, for a
+  // pinned setlist, a partial one) without the per-user data the list holds.
+  const handleChannelUpdated = (updated) => {
+    if (!updated?.id) return;
+    const patch = {};
+    for (const key of ['name', 'description', 'isPrivate']) {
+      if (updated[key] !== undefined) patch[key] = updated[key];
+    }
+    if (Object.keys(patch).length === 0) return;
+    setChannels(prev => prev.map(c => (c.id === updated.id ? { ...c, ...patch } : c)));
+    setSelectedChannel(sel => (sel?.id === updated.id && !sel.isDirect ? { ...sel, ...patch } : sel));
   };
 
   const handleChannelDeleted = ({ channelId }) => {

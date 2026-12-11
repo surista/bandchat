@@ -125,7 +125,40 @@ export default function ChannelSettingsScreen({ navigation, route }) {
     }
   }, [saving, newName, channelData.name, channel.id]);
 
-  // Leave channel
+  // Switch between public and private (workspace admins)
+  const [privacySaving, setPrivacySaving] = useState(false);
+  const handleTogglePrivacy = useCallback(() => {
+    if (privacySaving) return;
+    const makePrivate = !channelData.isPrivate;
+    const count = channelMembers.length;
+    Alert.alert(
+      makePrivate ? 'Make this channel private?' : 'Make this channel public?',
+      makePrivate
+        ? `Only the ${count} ${count === 1 ? 'person' : 'people'} in the member list will be able to see this channel. Everyone else in the workspace loses access straight away. Messages and files are kept.`
+        : 'Everyone in the workspace will be able to see this channel and read its full message history.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: makePrivate ? 'Make Private' : 'Make Public',
+          onPress: async () => {
+            setPrivacySaving(true);
+            try {
+              await api.updateChannel(channel.id, { isPrivate: makePrivate });
+              // Going public adds everyone in the workspace; going private
+              // can add the admin who made the change.
+              const ch = await api.getChannel(channel.id);
+              setChannelData(ch);
+              setChannelMembers(ch.members || []);
+            } catch (err) {
+              Alert.alert('Error', err.message || 'Failed to change the channel');
+            } finally {
+              setPrivacySaving(false);
+            }
+          },
+        },
+      ]
+    );
+  }, [privacySaving, channelData.isPrivate, channelMembers.length, channel.id]);
 
   // Leave / delete: go back to the channel list that's already in the stack.
   // navigate('Workspace') from here *pushes a second copy* (React Navigation 7
@@ -328,6 +361,26 @@ export default function ChannelSettingsScreen({ navigation, route }) {
             </TouchableOpacity>
           )}
 
+          {/* Public / private (admin only, not general) */}
+          {isAdmin && !isGeneral && (
+            <TouchableOpacity
+              style={styles.actionRow}
+              onPress={handleTogglePrivacy}
+              disabled={privacySaving}
+              activeOpacity={0.6}
+              accessibilityRole="button"
+              accessibilityLabel={channelData.isPrivate ? 'Make channel public' : 'Make channel private'}
+            >
+              <View style={styles.actionIcon}>
+                <Ionicons name={channelData.isPrivate ? 'lock-open-outline' : 'lock-closed-outline'} size={18} color={colors.textPrimary} />
+              </View>
+              <Text style={[styles.actionLabel, { color: colors.textPrimary }]} maxFontSizeMultiplier={1.5}>
+                {channelData.isPrivate ? 'Make Public' : 'Make Private'}
+              </Text>
+              {privacySaving && <ActivityIndicator size="small" color={colors.textSecondary} />}
+            </TouchableOpacity>
+          )}
+
           {/* Leave channel (not general) */}
           {!isGeneral && (
             <TouchableOpacity
@@ -377,7 +430,10 @@ export default function ChannelSettingsScreen({ navigation, route }) {
                 {member.userId === user?.id && (
                   <Text style={[styles.youBadge, { color: colors.textSecondary }]}>you</Text>
                 )}
-                {isAdmin && member.userId !== user?.id && (
+                {/* Removing someone only sticks in a private channel: a public
+                    one is open to the whole workspace, and opening it puts
+                    you back on the list. */}
+                {isAdmin && channelData.isPrivate && member.userId !== user?.id && (
                   <TouchableOpacity
                     onPress={() => handleRemoveMember(member.userId, displayName)}
                     hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
@@ -405,6 +461,13 @@ export default function ChannelSettingsScreen({ navigation, route }) {
             </TouchableOpacity>
           )}
         </View>
+        <Text style={[styles.sectionFooter, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
+          {channelData.isPrivate
+            ? 'Only these members can see this channel.'
+            : isAdmin && !isGeneral
+              ? 'Everyone in the workspace can see and open this channel. To limit it to certain people, make it private, then remove anyone who shouldn\u2019t be in it.'
+              : 'Everyone in the workspace can see and open this channel.'}
+        </Text>
       </ScrollView>
       </KeyboardAvoidingView>
 
@@ -543,6 +606,12 @@ const styles = StyleSheet.create({
     marginTop: 16,
     marginBottom: 8,
     paddingHorizontal: 4,
+  },
+  sectionFooter: {
+    fontSize: 13,
+    lineHeight: 18,
+    paddingHorizontal: 4,
+    marginTop: 4,
   },
   actionRow: {
     flexDirection: 'row',

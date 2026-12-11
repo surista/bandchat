@@ -16,6 +16,14 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.14',
+    date: '2026-12-11',
+    items: [
+      { kind: 'added', text: 'Admins can make an existing channel private (or public again). On web, open the channel\'s members panel; on mobile, open channel settings. Messages and current members are kept.' },
+      { kind: 'changed', text: '"Remove member" now appears only in private channels. Public channels are open to everyone in the workspace, so removing someone there never lasted.' },
+    ],
+  },
+  {
     version: '1.08.13',
     date: '2026-12-07',
     items: [

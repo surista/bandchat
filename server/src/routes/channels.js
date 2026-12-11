@@ -364,7 +364,7 @@ router.get('/:channelId', authenticate, isChannelMember, async (req, res) => {
 // Update channel
 router.put('/:channelId', authenticate, isChannelMember, async (req, res) => {
   try {
-    const { name, description } = req.body;
+    const { name, description, isPrivate } = req.body;
 
     // Fetch the channel to get createdById and workspaceId
     const existingChannel = await prisma.channel.findUnique({
@@ -389,6 +389,24 @@ router.put('/:channelId', authenticate, isChannelMember, async (req, res) => {
       return res.status(403).json({ error: 'Only admins or the channel creator can update this channel' });
     }
 
+    // Switching a channel between public and private (workspace admins only).
+    if (isPrivate !== undefined && typeof isPrivate !== 'boolean') {
+      return res.status(400).json({ error: 'isPrivate must be true or false' });
+    }
+    const privacyChanged = isPrivate !== undefined && isPrivate !== existingChannel.isPrivate;
+    if (privacyChanged) {
+      if (membership.role !== 'ADMIN') {
+        return res.status(403).json({ error: 'Only workspace admins can change who can see a channel' });
+      }
+      if (existingChannel.isDirect) {
+        return res.status(400).json({ error: 'Direct messages cannot be changed' });
+      }
+      // New workspace members land in #general; it has to stay open to them.
+      if (isPrivate && existingChannel.name === 'general') {
+        return res.status(400).json({ error: 'The general channel cannot be made private' });
+      }
+    }
+
     // Input length validation
     if (name && name.length > 200) return res.status(400).json({ error: 'Channel name must be 200 characters or less' });
     if (description && description.length > 5000) return res.status(400).json({ error: 'Description must be 5,000 characters or less' });
@@ -406,17 +424,79 @@ router.put('/:channelId', authenticate, isChannelMember, async (req, res) => {
       }
     }
 
-    const channel = await prisma.channel.update({
-      where: { id: req.params.channelId },
-      data: {
-        ...(sanitizedName && { name: sanitizedName }),
-        ...(description !== undefined && { description })
+    const channelId = req.params.channelId;
+    const workspaceId = existingChannel.workspaceId;
+
+    // Who is in the workspace but not in the channel, as of just before the
+    // change. Going private they lose the channel; going public they gain it.
+    let outsiderIds = [];
+    if (privacyChanged) {
+      const [workspaceMembers, channelMembers] = await Promise.all([
+        prisma.workspaceMember.findMany({ where: { workspaceId }, select: { userId: true } }),
+        prisma.channelMember.findMany({ where: { channelId }, select: { userId: true } })
+      ]);
+      const inChannel = new Set(channelMembers.map(m => m.userId));
+      // The admin making the change always stays in (or joins) the channel,
+      // so going private can never lock out the person who did it.
+      inChannel.add(req.user.id);
+      outsiderIds = workspaceMembers.map(m => m.userId).filter(id => !inChannel.has(id));
+    }
+
+    const channel = await prisma.$transaction(async (tx) => {
+      if (privacyChanged) {
+        await tx.channelMember.upsert({
+          where: { userId_channelId: { userId: req.user.id, channelId } },
+          update: {},
+          create: { userId: req.user.id, channelId }
+        });
+        if (!isPrivate && outsiderIds.length > 0) {
+          // Same as creating a public channel: everyone in the workspace is a
+          // member. `lastRead` defaults to now, so the existing history does
+          // not arrive as a wall of unread messages.
+          await tx.channelMember.createMany({
+            data: outsiderIds.map(userId => ({ userId, channelId })),
+            skipDuplicates: true
+          });
+        }
       }
+      return tx.channel.update({
+        where: { id: channelId },
+        data: {
+          ...(sanitizedName && { name: sanitizedName }),
+          ...(description !== undefined && { description }),
+          ...(privacyChanged && { isPrivate })
+        }
+      });
     });
 
-    // Notify channel members
     const io = req.app.get('io');
-    io.to(`channel:${req.params.channelId}`).emit('channel:updated', channel);
+
+    if (privacyChanged) {
+      if (isPrivate) {
+        // Everyone in the workspace was in this room while it was public.
+        // Take non-members out before anything else is broadcast to it, and
+        // tell their apps to drop the channel from the list.
+        for (const userId of outsiderIds) {
+          await forceLeaveRoom(io, userId, `channel:${channelId}`);
+          io.to(`user:${userId}`).emit('channel:deleted', { channelId, workspaceId });
+        }
+      } else {
+        // Now open to the whole workspace: put every connected member in the
+        // room and show the channel to those who could not see it before.
+        io.in(`workspace:${workspaceId}`).socketsJoin(`channel:${channelId}`);
+        for (const userId of outsiderIds) {
+          io.to(`user:${userId}`).emit('channel:created', channel);
+        }
+      }
+      logAudit('channel.privacy_changed', {
+        actorId: req.user.id,
+        targetId: channelId,
+        metadata: { name: channel.name, workspaceId, isPrivate }
+      });
+    }
+
+    // Notify channel members
+    io.to(`channel:${channelId}`).emit('channel:updated', channel);
 
     res.json(channel);
   } catch (error) {
@@ -586,6 +666,15 @@ router.delete('/:channelId/members/:userId', authenticate, isChannelMember, asyn
       channelId,
       userId
     });
+
+    // A private channel is no longer theirs to see: drop it from their list
+    // now rather than leaving a dead entry until the next reload.
+    if (req.channel.isPrivate) {
+      io.to(`user:${userId}`).emit('channel:deleted', {
+        channelId,
+        workspaceId: req.channel.workspaceId
+      });
+    }
 
     logAudit('channel.member_removed', { actorId: req.user.id, targetId: userId, metadata: { channelId } });
 

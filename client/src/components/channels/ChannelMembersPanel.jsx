@@ -15,12 +15,22 @@ function ChannelMembersPanel({ channel, workspace, onClose }) {
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [addLoading, setAddLoading] = useState(null);
   const searchRef = useRef(null);
+  // Public / private. Kept locally so the panel reflects a change as soon as
+  // the server confirms it, without waiting for the socket echo.
+  const [isPrivate, setIsPrivate] = useState(!!channel.isPrivate);
+  const [confirmPrivacy, setConfirmPrivacy] = useState(false);
+  const [privacySaving, setPrivacySaving] = useState(false);
+  const [privacyError, setPrivacyError] = useState(null);
 
   const isAdmin = workspace.members?.find(m => m.user.id === user?.id)?.role === 'ADMIN';
 
   useEffect(() => {
     loadMembers();
   }, [channel.id]);
+
+  useEffect(() => {
+    setIsPrivate(!!channel.isPrivate);
+  }, [channel.id, channel.isPrivate]);
 
   useEffect(() => {
     if (!socket) return;
@@ -90,6 +100,29 @@ function ChannelMembersPanel({ channel, workspace, onClose }) {
     }
   };
 
+  const handleTogglePrivacy = async () => {
+    const next = !isPrivate;
+    setConfirmPrivacy(false);
+    setPrivacySaving(true);
+    setPrivacyError(null);
+    try {
+      const updated = await api.updateChannel(channel.id, { isPrivate: next });
+      setIsPrivate(!!updated.isPrivate);
+      // Going public adds everyone in the workspace; going private can add
+      // the admin who made the change.
+      loadMembers();
+    } catch (err) {
+      setPrivacyError(err.message || 'Could not change the channel');
+    } finally {
+      setPrivacySaving(false);
+    }
+  };
+
+  const isGeneral = channel.name === 'general';
+  // Removing someone only sticks in a private channel. A public channel is
+  // open to the whole workspace, and opening it puts you back on the list.
+  const canRemoveMembers = isAdmin && isPrivate && !channel.isDirect;
+
   const memberUserIds = new Set(members.map(m => m.userId));
   const nonMembers = (workspace.members || []).filter(
     m => !memberUserIds.has(m.user.id)
@@ -118,6 +151,36 @@ function ChannelMembersPanel({ channel, workspace, onClose }) {
       </div>
 
       <div className="flex-1 overflow-y-auto">
+        {/* Who can see this channel */}
+        {!channel.isDirect && (
+          <div className="p-3 border-b border-[var(--color-border)]">
+            <div className="px-2">
+              <div className="text-[var(--color-text-primary)] text-sm font-medium">
+                {isPrivate ? '🔒 Private channel' : '# Public channel'}
+              </div>
+              <p className="text-[var(--color-text-muted)] text-xs mt-1">
+                {isPrivate
+                  ? 'Only the members listed here can see this channel.'
+                  : isAdmin && !isGeneral
+                    ? 'Everyone in the workspace can see and open this channel. To limit it to certain people, make it private, then remove anyone who shouldn’t be in it.'
+                    : 'Everyone in the workspace can see and open this channel.'}
+              </p>
+              {privacyError && (
+                <p className="text-red-400 text-xs mt-1" role="alert">{privacyError}</p>
+              )}
+            </div>
+            {isAdmin && !isGeneral && (
+              <button
+                onClick={() => setConfirmPrivacy(true)}
+                disabled={privacySaving}
+                className="mt-2 w-full flex items-center px-2 py-2 min-h-[44px] rounded-lg hover:bg-[var(--color-bg-hover)] text-blue-400 hover:text-blue-300 text-sm disabled:opacity-50"
+              >
+                {privacySaving ? 'Saving...' : isPrivate ? 'Make public' : 'Make private'}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Add Members Section */}
         {!channel.isDirect && (
           <div className="p-3 border-b border-[var(--color-border)]">
@@ -226,8 +289,8 @@ function ChannelMembersPanel({ channel, workspace, onClose }) {
                       {isCurrentUser && <span className="text-[var(--color-text-muted)] ml-1">(you)</span>}
                     </span>
                   </div>
-                  {/* Remove button - shown for admins, but not for self or in DMs */}
-                  {isAdmin && !isCurrentUser && !channel.isDirect && (
+                  {/* Remove button - admins, private channels only (see canRemoveMembers) */}
+                  {canRemoveMembers && !isCurrentUser && (
                     <button
                       onClick={() => setRemoveMemberId(memberUser.id)}
                       className="reveal-on-hover min-w-[44px] min-h-[44px] -my-2 flex items-center justify-center text-[var(--color-text-muted)] hover:text-red-400 p-1"
@@ -254,6 +317,17 @@ function ChannelMembersPanel({ channel, workspace, onClose }) {
         confirmVariant="danger"
         onConfirm={() => handleRemoveMember(removeMemberId)}
         onCancel={() => setRemoveMemberId(null)}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmPrivacy}
+        title={isPrivate ? 'Make this channel public?' : 'Make this channel private?'}
+        message={isPrivate
+          ? 'Everyone in the workspace will be able to see this channel and read its full message history.'
+          : `Only the ${members.length} ${members.length === 1 ? 'person' : 'people'} in the member list will be able to see this channel. Everyone else in the workspace loses access straight away. Messages and files are kept.`}
+        confirmText={isPrivate ? 'Make public' : 'Make private'}
+        onConfirm={handleTogglePrivacy}
+        onCancel={() => setConfirmPrivacy(false)}
       />
     </div>
   );
