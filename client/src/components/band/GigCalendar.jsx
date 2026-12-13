@@ -730,7 +730,7 @@ function GigCalendar({ workspaceId, workspace, focusGigId, newEventDraft = null,
   const getMyAvailabilityStatus = (date) => {
     const dateKey = format(date, 'yyyy-MM-dd');
     const myAvail = availability.find(a =>
-      a.user?.id === user?.id && format(new Date(a.date), 'yyyy-MM-dd') === dateKey
+      a.user?.id === user?.id && String(a.date).slice(0, 10) === dateKey
     );
     return myAvail?.status || 'UNKNOWN';
   };
@@ -755,13 +755,13 @@ function GigCalendar({ workspaceId, workspace, focusGigId, newEventDraft = null,
       if (status === 'CLEAR') {
         await api.clearAvailability(workspaceId, dateStr);
         setAvailability(prev => prev.filter(a =>
-          !(a.user?.id === user?.id && format(new Date(a.date), 'yyyy-MM-dd') === dateStr)
+          !(a.user?.id === user?.id && String(a.date).slice(0, 10) === dateStr)
         ));
       } else {
         const result = await api.setAvailability(workspaceId, dateStr, status);
         setAvailability(prev => {
           const existingIdx = prev.findIndex(a =>
-            a.user?.id === user?.id && format(new Date(a.date), 'yyyy-MM-dd') === dateStr
+            a.user?.id === user?.id && String(a.date).slice(0, 10) === dateStr
           );
           if (existingIdx >= 0) {
             const updated = [...prev];
@@ -957,7 +957,7 @@ function GigCalendar({ workspaceId, workspace, focusGigId, newEventDraft = null,
   const availabilityByDate = useMemo(() => {
     const map = {};
     availability.forEach(a => {
-      const dateKey = format(new Date(a.date), 'yyyy-MM-dd');
+      const dateKey = String(a.date).slice(0, 10);
       if (!map[dateKey]) map[dateKey] = { available: [], unavailable: [], maybe: [] };
       const statusKey = a.status.toLowerCase();
       if (map[dateKey][statusKey]) {

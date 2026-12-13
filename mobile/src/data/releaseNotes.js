@@ -16,6 +16,13 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.17',
+    date: '2026-12-13',
+    items: [
+      { kind: 'fixed', text: 'Web: availability no longer shows one day early in timezones behind UTC, such as the Americas.' },
+    ],
+  },
+  {
     version: '1.08.16',
     date: '2026-12-13',
     items: [

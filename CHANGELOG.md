@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.17] - 2026-12-13
+
+Web build and lint pass. Found by reading the code; not reproduced in a browser.
+
+### Fixed
+
+- **Web: availability showed on the wrong day west of UTC.** An availability date is stored as UTC midnight of the chosen day, but the web calendar converted it to local time before working out which day it belonged to. In any timezone behind UTC (all of the Americas) that is the previous day, so marking the 15th lit up the 14th. The day is now read straight from the stored date, as mobile already did. `GigCalendar.jsx`, `AvailabilityCalendar.jsx`.
+
 ## [1.08.16] - 2026-12-13
 
 Web build and lint pass. Not run in a browser or on a device; no server tests run (no test database on this machine). The mobile changes need an iOS/Android build to reach users.

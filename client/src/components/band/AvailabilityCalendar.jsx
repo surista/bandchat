@@ -80,13 +80,13 @@ function AvailabilityCalendar({ workspaceId, workspace }) {
       if (status === 'CLEAR') {
         await api.clearAvailability(workspaceId, dateStr);
         setAvailability(prev => prev.filter(a =>
-          !(a.userId === user.id && format(new Date(a.date), 'yyyy-MM-dd') === dateStr)
+          !(a.userId === user.id && String(a.date).slice(0, 10) === dateStr)
         ));
       } else {
         const result = await api.setAvailability(workspaceId, dateStr, status);
         setAvailability(prev => {
           const existing = prev.findIndex(a =>
-            a.userId === user.id && format(new Date(a.date), 'yyyy-MM-dd') === dateStr
+            a.userId === user.id && String(a.date).slice(0, 10) === dateStr
           );
           if (existing >= 0) {
             const updated = [...prev];
@@ -123,7 +123,7 @@ function AvailabilityCalendar({ workspaceId, workspace }) {
   const availabilityByDate = useMemo(() => {
     const map = {};
     availability.forEach(a => {
-      const dateKey = format(new Date(a.date), 'yyyy-MM-dd');
+      const dateKey = String(a.date).slice(0, 10);
       if (!map[dateKey]) map[dateKey] = {};
       map[dateKey][a.userId] = a;
     });
