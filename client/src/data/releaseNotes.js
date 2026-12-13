@@ -16,6 +16,16 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.16',
+    date: '2026-12-13',
+    items: [
+      { kind: 'added', text: 'Mobile: mark your availability for any date. Open Calendar and tap "My availability" to see a month view, set your answer, and see what the rest of the band has said.' },
+      { kind: 'added', text: 'Setlists can be attached to rehearsals, recordings and other calendar entries, not only gigs.' },
+      { kind: 'added', text: 'Mobile: choose an event\'s setlists when creating or editing it.' },
+      { kind: 'changed', text: 'Changing a gig to another event type no longer deletes its setlist.' },
+    ],
+  },
+  {
     version: '1.08.15',
     date: '2026-12-11',
     items: [

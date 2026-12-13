@@ -1272,25 +1272,9 @@ router.put('/:gigId', authenticate, async (req, res) => {
       }
     }
 
-    // If type is changing from GIG to something else, delete auto-created setlists
-    if (type && type !== 'GIG' && existingGig.type === 'GIG') {
-      const autoSetlistIds = [];
-      for (const gs of existingGig.setlists || []) {
-        if (gs.setlist?.isAutoCreated) {
-          autoSetlistIds.push(gs.setlist.id);
-        }
-      }
-      if (autoSetlistIds.length > 0) {
-        // Delete GigSetlist entries first
-        await prisma.gigSetlist.deleteMany({
-          where: { gigId: req.params.gigId }
-        });
-        // Delete auto-created setlists
-        await prisma.setlist.deleteMany({
-          where: { id: { in: autoSetlistIds } }
-        });
-      }
-    }
+    // Changing a gig to another event type used to delete its auto-created
+    // setlist here, songs and all. Any event type can carry setlists now, so
+    // the setlist simply stays attached; removing it is the user's call.
 
     // Consolidate setlistIds and setlistId into a single array
     const setlistIdsToUpdate = setlistIds !== undefined

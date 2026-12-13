@@ -1453,7 +1453,7 @@ function GigForm({ gig, defaultDate, draft = null, setlists, onOpenSetlist, onSa
                 />
               </div>
 
-              {setlists.length > 0 && formData.type === 'GIG' && (
+              {setlists.length > 0 && (
                 <div>
                   <label className="modal-label">Setlist(s)</label>
                   <div className="space-y-2">

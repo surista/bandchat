@@ -567,6 +567,23 @@ export default function GigListScreen({ navigation, route }) {
   // when filters lived in a sibling ScrollView, iOS's auto-inset attached to
   // the wrong view and the first row scrolled back under the nav bar on release.
   const ListHeader = (
+    <View>
+    {/* Availability for any date, including ones with no event yet. The
+        per-event badge below only covers dates that already have one. */}
+    <PressableRow
+      style={[styles.availabilityEntry, { backgroundColor: colors.bgSecondary }]}
+      onPress={() => navigation.navigate('Availability', { workspaceId })}
+      accessibilityRole="button"
+      accessibilityLabel="My availability"
+      accessibilityHint="Mark the dates you can and can't make, and see the rest of the band"
+    >
+      <Ionicons name="checkmark-circle-outline" size={20} color={colors.primary} />
+      <View style={styles.availabilityEntryText}>
+        <Text style={[styles.availabilityEntryTitle, { color: colors.textPrimary }]} maxFontSizeMultiplier={1.5}>My availability</Text>
+        <Text style={[styles.availabilityEntrySub, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>Mark dates you can or can't make</Text>
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+    </PressableRow>
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
@@ -622,6 +639,7 @@ export default function GigListScreen({ navigation, route }) {
         </Text>
       </TouchableOpacity>
     </ScrollView>
+    </View>
   );
 
   return (
@@ -879,6 +897,20 @@ const styles = StyleSheet.create({
   centered: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 },
   // Filters
   filterScroll: { flexGrow: 0 },
+  availabilityEntry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 56,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  availabilityEntryText: { flex: 1 },
+  availabilityEntryTitle: { fontSize: 15, fontWeight: '600' },
+  availabilityEntrySub: { fontSize: 13, marginTop: 1 },
   filterRow: {
     paddingHorizontal: 12,
     paddingVertical: 8,

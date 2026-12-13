@@ -134,6 +134,10 @@ export default function GigDetailScreen({ navigation, route }) {
   const [selectedVenueId, setSelectedVenueId] = useState(null);
   const [customVenue, setCustomVenue] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
+  // Setlists attached to this event, in set order (any event type).
+  const [selectedSetlistIds, setSelectedSetlistIds] = useState([]);
+  const [setlistsList, setSetlistsList] = useState([]);
+  const [showSetlistPicker, setShowSetlistPicker] = useState(false);
   const [loadError, setLoadError] = useState(null);
 
   // Tentative-gig announcement — only relevant when creating a brand-new
@@ -161,6 +165,7 @@ export default function GigDetailScreen({ navigation, route }) {
       setIsAdmin(membership?.role === 'ADMIN');
     }).catch(() => {});
     api.getVenues(workspaceId).then(setVenuesList).catch(() => {});
+    api.getSetlists(workspaceId).then(d => setSetlistsList(Array.isArray(d) ? d : [])).catch(() => {});
   }, [workspaceId, user?.id]);
 
   useEffect(() => {
@@ -441,6 +446,12 @@ export default function GigDetailScreen({ navigation, route }) {
       setMultiDay(false);
       setEndDate(null);
     }
+    setSelectedSetlistIds(
+      [...(data.setlists || [])]
+        .sort((a, b) => (a.setNumber || 0) - (b.setNumber || 0))
+        .map(gs => gs.setlistId || gs.setlist?.id)
+        .filter(Boolean)
+    );
     setSoundCheckTime(data.soundCheckTime || '');
     setEventStartTime(data.eventStartTime || '');
     setPerformanceStartTime(data.performanceStartTime || '');
@@ -529,6 +540,9 @@ export default function GigDetailScreen({ navigation, route }) {
       venueId: selectedVenueId || null,
       pay: pay ? parseAmount(pay) : null,
       notes: notes.trim() || null,
+      // Always sent, like web: an empty list detaches every setlist. (A new
+      // gig with none still gets its blank one created by the server.)
+      setlistIds: selectedSetlistIds,
       ...(isAdmin && { isLocked }),
       // New tentative gig: announce it into the picked channels instead of
       // creating it as a normal confirmed SCHEDULED gig.
@@ -559,13 +573,13 @@ export default function GigDetailScreen({ navigation, route }) {
     // picked. v1.07.06 and earlier shipped without the time/multiDay/lock
     // fields here, which is why sound check / doors / stage time silently
     // failed to save when they were the only thing the user changed.
-  }, [title, type, status, date, multiDay, endDate, startTime, endTime, soundCheckTime, eventStartTime, performanceStartTime, venue, address, selectedVenueId, pay, notes, isAdmin, isLocked, isNew, isTentative, tentativeChannelIds, workspaceId, gigId, navigation, populateForm]);
+  }, [title, type, status, date, multiDay, endDate, startTime, endTime, soundCheckTime, eventStartTime, performanceStartTime, venue, address, selectedVenueId, pay, notes, selectedSetlistIds, isAdmin, isLocked, isNew, isTentative, tentativeChannelIds, workspaceId, gigId, navigation, populateForm]);
 
   // Back gesture / button while editing would silently drop the form.
   const { leave: leaveWithoutPrompt } = useDiscardChangesGuard(navigation, {
     active: editing,
     resetKey: gig,
-    values: [title, type, status, date, multiDay, endDate, startTime, endTime, soundCheckTime, eventStartTime, performanceStartTime, venue, customVenue, address, selectedVenueId, pay, notes, isLocked, isTentative, tentativeChannelIds],
+    values: [title, type, status, date, multiDay, endDate, startTime, endTime, soundCheckTime, eventStartTime, performanceStartTime, venue, customVenue, address, selectedVenueId, pay, notes, selectedSetlistIds, isLocked, isTentative, tentativeChannelIds],
   });
 
   const handleCancel = useCallback(() => {
@@ -1303,6 +1317,59 @@ export default function GigDetailScreen({ navigation, route }) {
             </>
           )}
 
+          <Text style={[styles.label, { color: colors.textSecondary }]}>
+            {selectedSetlistIds.length > 1 ? 'Setlists' : 'Setlist'}
+          </Text>
+          {selectedSetlistIds.map((id, index) => {
+            const name = setlistsList.find(sl => sl.id === id)?.name
+              || gig?.setlists?.find(gs => (gs.setlistId || gs.setlist?.id) === id)?.setlist?.name
+              || 'Setlist';
+            return (
+              <View
+                key={id}
+                style={[styles.input, styles.setlistPickRow, { backgroundColor: colors.bgTertiary, borderColor: colors.border }]}
+              >
+                {selectedSetlistIds.length > 1 && (
+                  <Text style={[styles.setlistPickNumber, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>{index + 1}</Text>
+                )}
+                <Text style={[styles.setlistPickName, { color: colors.textPrimary }]} numberOfLines={1} maxFontSizeMultiplier={1.5}>{name}</Text>
+                <TouchableOpacity
+                  onPress={() => { selectionFeedback(); setSelectedSetlistIds(prev => prev.filter(x => x !== id)); }}
+                  style={styles.setlistPickRemove}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove setlist ${name}`}
+                >
+                  <Ionicons name="close-circle" size={20} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
+            );
+          })}
+          {setlistsList.some(sl => !selectedSetlistIds.includes(sl.id)) ? (
+            <PressableRow
+              style={styles.setlistAddRow}
+              onPress={() => setShowSetlistPicker(true)}
+              accessibilityRole="button"
+              accessibilityLabel={selectedSetlistIds.length > 0 ? 'Add another setlist' : 'Choose a setlist'}
+            >
+              <Ionicons name="add-circle-outline" size={20} color={colors.primary} />
+              <Text style={[styles.setlistAddText, { color: colors.primary }]} maxFontSizeMultiplier={1.5}>
+                {selectedSetlistIds.length > 0 ? 'Add another setlist' : 'Choose a setlist'}
+              </Text>
+            </PressableRow>
+          ) : selectedSetlistIds.length === 0 ? (
+            <Text style={[styles.setlistEmptyHint, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
+              {isNew && type === 'GIG'
+                ? 'A blank setlist is created with the gig.'
+                : 'No setlists yet. Create one under Setlists.'}
+            </Text>
+          ) : null}
+          {isNew && type === 'GIG' && selectedSetlistIds.length === 0 && setlistsList.length > 0 && (
+            <Text style={[styles.setlistEmptyHint, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.5}>
+              Leave empty and a blank setlist is created with the gig.
+            </Text>
+          )}
+
           <Text style={[styles.label, { color: colors.textSecondary }]}>Notes</Text>
           <TextInput
             style={[styles.input, styles.textArea, { backgroundColor: colors.bgTertiary, color: colors.textPrimary, borderColor: colors.border }]}
@@ -1432,6 +1499,22 @@ export default function GigDetailScreen({ navigation, route }) {
             },
           ]}
           onClose={() => setShowVenuePicker(false)}
+        />
+
+        {/* Setlist Picker */}
+        <ActionSheet
+          visible={showSetlistPicker}
+          title="Choose Setlist"
+          actions={setlistsList
+            .filter(sl => !selectedSetlistIds.includes(sl.id))
+            .map(sl => ({
+              label: sl.name,
+              onPress: () => {
+                setSelectedSetlistIds(prev => (prev.includes(sl.id) ? prev : [...prev, sl.id]));
+                setShowSetlistPicker(false);
+              },
+            }))}
+          onClose={() => setShowSetlistPicker(false)}
         />
       </KeyboardAvoidingView>
     );
@@ -2316,6 +2399,13 @@ const styles = StyleSheet.create({
   dateChipText: { fontSize: 13, fontWeight: '500' },
   pendingBox: { borderWidth: 1, borderRadius: 8, padding: 12, marginTop: 8, marginBottom: 8 },
   checkboxRow: { flexDirection: 'row', alignItems: 'center', marginTop: 16, marginBottom: 8 },
+  setlistPickRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6, minHeight: MIN_TOUCH_TARGET },
+  setlistPickNumber: { fontSize: 14, fontWeight: '700', width: 22 },
+  setlistPickName: { flex: 1, fontSize: 15 },
+  setlistPickRemove: { minWidth: MIN_TOUCH_TARGET - 12, minHeight: MIN_TOUCH_TARGET - 12, alignItems: 'flex-end', justifyContent: 'center' },
+  setlistAddRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: MIN_TOUCH_TARGET },
+  setlistAddText: { fontSize: 15, fontWeight: '600' },
+  setlistEmptyHint: { fontSize: 13, lineHeight: 18, marginTop: 2 },
   checkbox: {
     width: 22,
     height: 22,

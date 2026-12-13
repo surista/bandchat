@@ -2,6 +2,20 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.16] - 2026-12-13
+
+Web build and lint pass. Not run in a browser or on a device; no server tests run (no test database on this machine). The mobile changes need an iOS/Android build to reach users.
+
+### Added
+
+- **Mobile: Availability screen.** Calendar → "My availability" opens a month view where any date can be marked available / maybe / unavailable (tap the same answer again to clear), including dates with no event. Selecting a day also lists that day's events and what every band member has said. Previously mobile only offered availability on dates that already had an event, through a small badge on the event row. `mobile/src/screens/band/AvailabilityScreen.js`, route `Availability`.
+- **Setlists on any calendar entry.** Rehearsals, recordings and "other" entries can now have setlists attached, not only gigs. Web: the setlist picker in the event form is shown for every type. Only gigs still get a blank setlist created automatically.
+- **Mobile: choose an event's setlists.** The event form has a Setlist section (add, remove, several sets in order). Until now mobile could only display setlists attached on web.
+
+### Changed
+
+- **Changing a gig to another event type no longer deletes its setlist.** The server used to delete the gig's auto-created setlist, including any songs added to it, when the type changed. The setlist now stays attached. `server/src/routes/gigs.js`.
+
 ## [1.08.15] - 2026-12-11
 
 Web build and lint pass. Not run in a browser.
