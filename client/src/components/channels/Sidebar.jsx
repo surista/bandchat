@@ -40,7 +40,8 @@ import useLongPress from '../../hooks/useLongPress';
 import NewMessageModal from './NewMessageModal';
 import SettingsModal from './SettingsModal';
 import Skeleton from '../common/Skeleton';
-import SchedulerPendingBanner from '../band/SchedulerPendingBanner';
+import WaitingForYouBanner from '../band/WaitingForYouBanner';
+import useWaitingItems from '../../hooks/useWaitingItems';
 import WorkspaceSwitcher from '../workspaces/WorkspaceSwitcher';
 import { hapticMedium } from '../../services/haptic';
 
@@ -245,6 +246,13 @@ function Sidebar({
 }) {
   const navigate = useNavigate();
   const toast = useToast();
+  // Things still waiting on this user, and how many sit behind each menu entry.
+  const waiting = useWaitingItems(workspace?.id);
+  const waitingByView = {
+    announcements: waiting.counts.announcements,
+    polls: waiting.counts.polls,
+    scheduler: waiting.counts.datePolls,
+  };
   const [showCreateChannel, setShowCreateChannel] = useState(false);
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [showNewMessage, setShowNewMessage] = useState(false);
@@ -760,9 +768,9 @@ function Sidebar({
 
       {/* Channels List */}
       <div className="flex-1 overflow-y-auto py-4">
-        {/* Scheduler items waiting for this user's answer — outside the
-            collapsible Quick Links so it can't be hidden by accident. */}
-        <SchedulerPendingBanner workspaceId={workspace.id} onOpen={() => onSelectBandView?.('scheduler')} />
+        {/* Announcements, polls and Scheduler items waiting on this user —
+            outside the collapsible sections so it can't be hidden by accident. */}
+        <WaitingForYouBanner items={waiting.items} onOpen={(view) => onSelectBandView?.(view)} />
         {/* Quick Links (collapsible) */}
         <div className="px-4 mb-2 flex items-center justify-between">
           <button
@@ -1250,7 +1258,9 @@ function Sidebar({
                   { id: 'kitty', label: 'Band Kitty', icon: '💰' },
                 ]
               }
-            ].map(category => (
+            ].map(category => {
+              const categoryWaiting = category.items.reduce((sum, item) => sum + (waitingByView[item.id] || 0), 0);
+              return (
               <div key={category.key} className="mb-1">
                 <button
                   onClick={() => toggleSectionCollapse(category.key)}
@@ -1262,12 +1272,22 @@ function Sidebar({
                   </span>
                   <span className="text-gray-400">{category.icon}</span>
                   <span className="uppercase tracking-wider font-medium">{category.label}</span>
+                  {/* Collapsed: carry the items' badges up so they aren't hidden */}
+                  {collapsedSections[category.key] && categoryWaiting > 0 && (
+                    <span
+                      className="ml-auto min-w-[1.25rem] text-center text-[11px] font-bold bg-red-500 text-white rounded-full px-1.5 py-0.5"
+                      aria-label={`${categoryWaiting} waiting for you`}
+                    >
+                      {categoryWaiting}
+                    </span>
+                  )}
                 </button>
                 {!collapsedSections[category.key] && (
                   <div className="space-y-0.5 ml-3">
                     {category.items.map(item => {
                       const isProOnly = ['kitty', 'stats', 'practice', 'suggestions'].includes(item.id);
                       const isFree = workspace?.effectivePlan !== 'PRO';
+                      const waitingCount = waitingByView[item.id] || 0;
                       return (
                         <button
                           key={item.id}
@@ -1275,7 +1295,15 @@ function Sidebar({
                           className={`channel-item w-full ${activeBandView === item.id ? 'active' : ''}`}
                         >
                           <span className="text-gray-400">{item.icon}</span>
-                          <span className="flex-1 truncate">{item.label}</span>
+                          <span className={`flex-1 truncate ${waitingCount > 0 ? 'font-bold text-white' : ''}`}>{item.label}</span>
+                          {waitingCount > 0 && (
+                            <span
+                              className="min-w-[1.25rem] text-center text-[11px] font-bold bg-red-500 text-white rounded-full px-1.5 py-0.5"
+                              aria-label={`${waitingCount} waiting for you`}
+                            >
+                              {waitingCount}
+                            </span>
+                          )}
                           {isProOnly && isFree && (
                             <span className="text-[10px] font-bold bg-yellow-600/20 text-yellow-500 px-1.5 py-0.5 rounded">PRO</span>
                           )}
@@ -1285,7 +1313,8 @@ function Sidebar({
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
         </div>

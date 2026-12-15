@@ -32,7 +32,8 @@ import ChannelItem from '../../components/ChannelItem';
 import ErrorState from '../../components/ErrorState';
 import ActionSheet from '../../components/ActionSheet';
 import WorkspaceSwitcher from '../../components/WorkspaceSwitcher';
-import SchedulerPendingBanner from '../../components/SchedulerPendingBanner';
+import WaitingForYouBanner from '../../components/WaitingForYouBanner';
+import useWaitingItems from '../../hooks/useWaitingItems';
 import SplitLayout from '../../components/split/SplitLayout';
 import ChannelPaneHost from '../../components/split/ChannelPaneHost';
 import { useLayout } from '../../hooks/useLayout';
@@ -84,6 +85,16 @@ export default function ChannelListScreen({ navigation, route }) {
   const { user } = useAuth();
   const { colors, setActiveWorkspaceId } = useTheme();
   const { socket, joinWorkspace } = useSocket();
+  // Things still waiting on this user, and how many sit behind each menu entry.
+  const waiting = useWaitingItems(workspaceId);
+  const waitingAnnouncements = waiting.counts.announcements;
+  const waitingPolls = waiting.counts.polls;
+  const waitingDatePolls = waiting.counts.datePolls;
+  const waitingByKey = useMemo(() => ({
+    announcements: waitingAnnouncements,
+    polls: waitingPolls,
+    scheduler: waitingDatePolls,
+  }), [waitingAnnouncements, waitingPolls, waitingDatePolls]);
   const { isTablet, contentMaxWidth, isSplitView, sidebarWidth } = useLayout();
   // Split-mode active channel (only relevant when isSplitView === true).
   // On iPhone and Android this state exists but is never read — the split
@@ -846,33 +857,47 @@ export default function ChannelListScreen({ navigation, route }) {
   const renderItem = useCallback(({ item }) => {
     if (item._type === 'band-category') {
       const isCollapsed = collapsedBandCats[item.catKey];
+      const categoryWaiting = (BAND_CATEGORIES.find(c => c.key === item.catKey)?.items || [])
+        .reduce((sum, entry) => sum + (waitingByKey[entry.key] || 0), 0);
       return (
         <TouchableOpacity
           style={styles.bandCategoryHeader}
           onPress={() => toggleBandCat(item.catKey)}
           activeOpacity={0.6}
           accessibilityRole="button"
-          accessibilityLabel={`${item.label}, ${isCollapsed ? 'collapsed' : 'expanded'}`}
+          accessibilityLabel={`${item.label}, ${isCollapsed ? 'collapsed' : 'expanded'}${isCollapsed && categoryWaiting > 0 ? `, ${categoryWaiting} waiting for you` : ''}`}
           accessibilityHint="Open section"
         >
           <Ionicons name={item.icon} size={18} color={colors.channelListText} style={styles.bandCategoryIcon} />
           <Text style={[styles.bandCategoryLabel, { color: colors.channelListText }]} maxFontSizeMultiplier={1.5}>{item.label}</Text>
+          {/* Collapsed: carry the items' badges up so they aren't hidden */}
+          {isCollapsed && categoryWaiting > 0 && (
+            <View style={styles.waitingBadge}>
+              <Text style={styles.waitingBadgeText} maxFontSizeMultiplier={1.3}>{categoryWaiting}</Text>
+            </View>
+          )}
           <Ionicons name={isCollapsed ? 'chevron-forward' : 'chevron-down'} size={14} color={colors.channelListText} style={styles.bandCategoryArrow} />
         </TouchableOpacity>
       );
     }
     if (item._type === 'band') {
+      const waitingCount = waitingByKey[item.key] || 0;
       return (
         <TouchableOpacity
           style={styles.bandItem}
           onPress={() => handleBandItemPress(item.key)}
           activeOpacity={0.6}
           accessibilityRole="button"
-          accessibilityLabel={item.label}
+          accessibilityLabel={waitingCount > 0 ? `${item.label}, ${waitingCount} waiting for you` : item.label}
           accessibilityHint="Open section"
         >
           <Ionicons name={item.icon} size={16} color={colors.channelListTextBold} style={styles.bandItemIcon} />
-          <Text style={[styles.bandItemLabel, { color: colors.channelListTextBold }]} maxFontSizeMultiplier={1.5}>{item.label}</Text>
+          <Text style={[styles.bandItemLabel, { color: colors.channelListTextBold }, waitingCount > 0 && styles.bandItemLabelWaiting]} maxFontSizeMultiplier={1.5}>{item.label}</Text>
+          {waitingCount > 0 && (
+            <View style={styles.waitingBadge}>
+              <Text style={styles.waitingBadgeText} maxFontSizeMultiplier={1.3}>{waitingCount}</Text>
+            </View>
+          )}
           {PRO_ONLY_FEATURES.includes(item.key) && workspace?.effectivePlan !== 'PRO' && (
             <Text style={[styles.bandItemArrow, { color: colors.channelListText, marginRight: 4 }]} maxFontSizeMultiplier={1.2}>PRO</Text>
           )}
@@ -891,7 +916,7 @@ export default function ChannelListScreen({ navigation, route }) {
         unreadCount={item.unreadCount || 0}
       />
     );
-  }, [getDMDisplayName, handleChannelPress, handleChannelLongPress, handleBandItemPress, colors, collapsedBandCats, toggleBandCat]);
+  }, [getDMDisplayName, handleChannelPress, handleChannelLongPress, handleBandItemPress, colors, collapsedBandCats, toggleBandCat, waitingByKey]);
 
   const renderSectionHeader = useCallback(({ section }) => {
     const isCollapsible = section.isGroup || section.isBand || section.isDM || section.isStarred;
@@ -1009,9 +1034,9 @@ export default function ChannelListScreen({ navigation, route }) {
     <SafeAreaView style={[styles.container, { backgroundColor: colors.channelListBg }, isTablet && styles.tabletContainer]} edges={['bottom']}>
       {/* Collapsible: Next upcoming event banner + Calendar + Saved Messages */}
       <View style={[styles.stickyHeader, { backgroundColor: colors.channelListBg, borderBottomColor: colors.border }, isTablet && { maxWidth: contentMaxWidth, alignSelf: 'center', width: '100%' }]}>
-        {/* Scheduler items waiting for this user's answer — outside the
-            collapsible Quick Links so it can't be hidden by accident. */}
-        <SchedulerPendingBanner workspaceId={workspaceId} onOpen={() => navigation.navigate('Scheduler', { workspaceId })} />
+        {/* Announcements, polls and Scheduler items waiting on this user —
+            outside the collapsible sections so it can't be hidden by accident. */}
+        <WaitingForYouBanner items={waiting.items} onOpen={(route) => navigation.navigate(route, { workspaceId })} />
         <TouchableOpacity
           style={styles.quickLinksToggle}
           onPress={() => setCollapsedQuickLinks(prev => !prev)}
@@ -1594,6 +1619,24 @@ const styles = StyleSheet.create({
   bandItemArrow: {
     fontSize: 22,
     fontWeight: '300',
+  },
+  bandItemLabelWaiting: {
+    fontWeight: '700',
+  },
+  waitingBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ef4444',
+  },
+  waitingBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#fff',
   },
   stickyHeader: {
     borderBottomWidth: StyleSheet.hairlineWidth,

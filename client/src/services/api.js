@@ -1453,6 +1453,11 @@ export class ApiService {
     return this.request(`/date-polls/workspace/${workspaceId}${options.includeClosed ? '?includeClosed=true' : ''}`);
   }
 
+  // Announcements, polls and Scheduler items still waiting on the current user
+  async getWaitingItems(workspaceId) {
+    return this.request(`/workspaces/${workspaceId}/waiting`);
+  }
+
   // Open date polls the current user has not answered yet
   async getPendingDatePolls(workspaceId) {
     return this.request(`/date-polls/workspace/${workspaceId}/pending`);

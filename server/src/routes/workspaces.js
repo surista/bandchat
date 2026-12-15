@@ -13,6 +13,7 @@ import { isAllowedUploadUrl } from '../lib/validateUrl.js';
 import { emitBadgeUpdate } from '../lib/unreadCount.js';
 import { issuePasswordReset } from './auth.js';
 import { requestContactVerification } from '../lib/contactEmailVerification.js';
+import { asyncHandler } from '../lib/apiError.js';
 
 const router = express.Router();
 
@@ -296,6 +297,68 @@ router.post('/', authenticate, async (req, res) => {
     res.status(500).json({ error: 'Failed to create workspace' });
   }
 });
+
+// Everything in this workspace still waiting on the caller: announcements
+// that ask for an acknowledgment, open polls they have not voted in, and
+// Scheduler items they have not answered. Drives the "Waiting for you" list
+// and the menu badges on web and mobile, so the three rules live in one place.
+router.get('/:workspaceId/waiting', authenticate, isWorkspaceMember, asyncHandler(async (req, res) => {
+  const workspaceId = req.params.workspaceId;
+  const userId = req.user.id;
+  const now = new Date();
+  const creator = { select: { id: true, displayName: true } };
+
+  const [announcements, polls, datePolls] = await Promise.all([
+    prisma.announcement.findMany({
+      where: {
+        workspaceId,
+        // Only pinned announcements offer an Acknowledge button.
+        isPinned: true,
+        OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
+        acknowledgments: { none: { userId } },
+        // The author has obviously seen their own announcement.
+        NOT: { createdById: userId },
+      },
+      select: { id: true, title: true, priority: true, createdAt: true, removedCreatorName: true, createdBy: creator },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    }),
+    prisma.poll.findMany({
+      where: {
+        workspaceId,
+        isClosed: false,
+        OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
+        options: { none: { votes: { some: { userId } } } },
+      },
+      select: { id: true, question: true, createdAt: true, removedCreatorName: true, createdBy: creator },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    }),
+    prisma.datePoll.findMany({
+      where: {
+        workspaceId,
+        isClosed: false,
+        options: { none: { responses: { some: { userId } } } },
+      },
+      select: { id: true, title: true, createdAt: true, removedCreatorName: true, createdBy: creator },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    }),
+  ]);
+
+  const from = (row) => row.createdBy?.displayName || row.removedCreatorName || null;
+  const items = [
+    ...announcements.map(a => ({ type: 'announcement', id: a.id, title: a.title, priority: a.priority, createdAt: a.createdAt, from: from(a) })),
+    ...polls.map(p => ({ type: 'poll', id: p.id, title: p.question, createdAt: p.createdAt, from: from(p) })),
+    ...datePolls.map(d => ({ type: 'datePoll', id: d.id, title: d.title, createdAt: d.createdAt, from: from(d) })),
+  ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    items,
+    counts: { announcements: announcements.length, polls: polls.length, datePolls: datePolls.length },
+  });
+}));
 
 // Get workspace by ID
 router.get('/:workspaceId', authenticate, isWorkspaceMember, async (req, res) => {

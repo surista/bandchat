@@ -16,6 +16,14 @@
 
 export const RELEASE_NOTES = [
   {
+    version: '1.08.18',
+    date: '2026-12-15',
+    items: [
+      { kind: 'added', text: 'A "Waiting for you" list at the top of the channel list shows announcements to acknowledge, polls to vote in and Scheduler dates to answer. Tap one to go straight to it.' },
+      { kind: 'added', text: 'Announcements, Polls and Scheduler in the Band menu show a red count while something there still needs you.' },
+    ],
+  },
+  {
     version: '1.08.17',
     date: '2026-12-13',
     items: [

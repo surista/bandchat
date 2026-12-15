@@ -2,6 +2,14 @@
 
 All notable changes to BandChat are documented here.
 
+## [1.08.18] - 2026-12-15
+
+Web build and lint pass. Not run in a browser or on a device; the new server test (`tests/waiting.test.js`) is written but could not be run locally (no test database).
+
+### Added
+
+- **"Waiting for you" list and menu badges (web + mobile).** Announcements that ask for an acknowledgment, open polls you haven't voted in and Scheduler items you haven't answered are now listed together at the top of the sidebar (web) / channel list (mobile), each row opening the place to deal with it. The Announcements, Polls and Scheduler menu entries turn bold with a red count, and a collapsed Music / Community section carries the count on its header. Replaces the Scheduler-only reminder banner. Everything clears itself as soon as you acknowledge, vote or answer, and updates live over the existing socket events. New `GET /api/workspaces/:workspaceId/waiting` holds the three rules in one place (the author of an announcement is not asked to acknowledge it; unpinned, expired and closed items never count). `useWaitingItems` + `WaitingForYouBanner` on both platforms, `Sidebar.jsx`, `ChannelListScreen.js`, `workspaces.js`.
+
 ## [1.08.17] - 2026-12-13
 
 Web build and lint pass. Found by reading the code; not reproduced in a browser.
